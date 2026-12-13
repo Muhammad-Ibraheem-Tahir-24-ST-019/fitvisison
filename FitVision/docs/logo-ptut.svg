@@ -1,0 +1,53 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 570 76" width="570" height="76">
+  <defs>
+    <linearGradient id="logoBgP" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b2a21"/>
+      <stop offset="100%" stop-color="#0e1712"/>
+    </linearGradient>
+    <linearGradient id="logoLimeP" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#edf9c0"/>
+      <stop offset="50%" stop-color="#d8ec9b"/>
+      <stop offset="100%" stop-color="#b6d863"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Left: FitVision Logo -->
+  <g transform="translate(10, 12)">
+    <!-- Icon Mark -->
+    <rect width="52" height="52" rx="13" fill="url(#logoBgP)"/>
+    <rect x="0.75" y="0.75" width="50.5" height="50.5" rx="12.25" fill="none" stroke="#2c3e32" stroke-width="1.2"/>
+    
+    <path d="M9 13V9H13M39 9H43V13M9 39V43H13M39 43H43V39" fill="none" stroke="#364e3f" stroke-width="1.2" stroke-linecap="round"/>
+
+    <!-- F lines -->
+    <path d="M15 14H32.5" stroke="#ffffff" stroke-width="3.0" stroke-linecap="round"/>
+    <path d="M15 14V38" stroke="#ffffff" stroke-width="3.0" stroke-linecap="round"/>
+    <path d="M15 24H27.5" stroke="#ffffff" stroke-width="3.0" stroke-linecap="round"/>
+
+    <!-- V lines -->
+    <path d="M24 24L32 38.5L40 18" fill="none" stroke="url(#logoLimeP)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    
+    <!-- Landmarks -->
+    <circle cx="32.5" cy="14" r="2.0" fill="#d8ec9b"/>
+    <circle cx="27.5" cy="24" r="1.8" fill="#ffffff"/>
+    <circle cx="15" cy="38" r="1.8" fill="#ffffff"/>
+    <circle cx="32" cy="38.5" r="2.2" fill="#ffffff"/>
+    <circle cx="40" cy="18" r="2.0" fill="#d8ec9b"/>
+
+    <!-- Typography -->
+    <text x="64" y="32" font-family="'Manrope', 'DM Sans', -apple-system, sans-serif" font-size="26" font-weight="800" letter-spacing="-1.2" fill="#18261e">fitvision</text>
+    <circle cx="174" cy="29" r="3.4" fill="#8da66b"/>
+    <text x="65" y="46" font-family="'DM Sans', -apple-system, sans-serif" font-size="8.5" font-weight="600" letter-spacing="1.4" fill="#8a9284">MOVE WITH INTENTION</text>
+  </g>
+
+  <!-- Center Divider -->
+  <line x1="290" y1="12" x2="290" y2="64" stroke="#d5dcce" stroke-width="1.5" stroke-linecap="round"/>
+
+  <!-- Right: PTUT ASTC University Affiliation (Prominent Big Logo) -->
+  <g transform="translate(310, 10)">
+    <image href="ptut-logo.png" x="0" y="0" width="56" height="56"/>
+    <text x="66" y="22" font-family="'Manrope', 'DM Sans', -apple-system, sans-serif" font-size="16" font-weight="800" fill="#18261e" letter-spacing="-0.3">PTUT · ASTC</text>
+    <text x="66" y="36" font-family="'DM Sans', -apple-system, sans-serif" font-size="9.5" font-weight="700" fill="#586953" letter-spacing="0.5">ADVANCED SKILLS TRAINING CENTER</text>
+    <text x="66" y="48" font-family="'DM Sans', -apple-system, sans-serif" font-size="9" font-weight="700" fill="#2d6a36" letter-spacing="0.8">PROJECT PTUT-PRJ-053</text>
+  </g>
+</svg>

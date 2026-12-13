@@ -1,0 +1,50 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="fvBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b2a21"/>
+      <stop offset="100%" stop-color="#0e1712"/>
+    </linearGradient>
+    <linearGradient id="limeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#edf9c0"/>
+      <stop offset="50%" stop-color="#d8ec9b"/>
+      <stop offset="100%" stop-color="#b6d863"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#344a3b"/>
+      <stop offset="100%" stop-color="#1f2d24"/>
+    </linearGradient>
+    <filter id="fvGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3.5" flood-color="#d8ec9b" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- Squircle Base with Deep Forest Obsidian Fill -->
+  <rect width="128" height="128" rx="28" fill="url(#fvBg)"/>
+  <rect x="1.5" y="1.5" width="125" height="125" rx="26.5" fill="none" stroke="url(#borderGrad)" stroke-width="2"/>
+
+  <!-- Optical Viewfinder Frame Corner Brackets -->
+  <path d="M20 32V20H32M96 20H108V32M20 96V108H32M96 108H108V96" fill="none" stroke="#364e3f" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Subtle Pose Angle Calibration Ring -->
+  <circle cx="64" cy="64" r="46" fill="none" stroke="#1d2d23" stroke-width="1.2" stroke-dasharray="3 5"/>
+
+  <!-- F Component: Vertical Biometric Spine & Upper Bars -->
+  <path d="M38 34H80" stroke="#ffffff" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M38 34V92" stroke="#ffffff" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M38 58H68" stroke="#ffffff" stroke-width="7.5" stroke-linecap="round"/>
+
+  <!-- Joint Keypoint Landmark Nodes (MediaPipe style) -->
+  <circle cx="80" cy="34" r="5" fill="#d8ec9b"/>
+  <circle cx="68" cy="58" r="4.5" fill="#ffffff"/>
+  <circle cx="38" cy="92" r="4.5" fill="#ffffff"/>
+
+  <!-- V Component: Dynamic Kinetic Angle / Vision Vector -->
+  <path d="M58 58L78 94L98 44" fill="none" stroke="url(#limeGrad)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" filter="url(#fvGlow)"/>
+
+  <!-- Joint Keypoints for V -->
+  <circle cx="78" cy="94" r="5.5" fill="#ffffff"/>
+  <circle cx="98" cy="44" r="5" fill="#d8ec9b"/>
+
+  <!-- Biometric Angle Arc (Flexion Tracking Indicator) -->
+  <path d="M72 83C74 80 81 82 83 85" fill="none" stroke="#d8ec9b" stroke-width="2" stroke-linecap="round"/>
+</svg>
