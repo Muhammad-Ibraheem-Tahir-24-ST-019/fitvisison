@@ -28,7 +28,7 @@ function updateAlignmentBar(){
 function showCameraGuideModal(){
  const g=ALIGNMENT_GUIDES[exercise]||ALIGNMENT_GUIDES.squat;
  const ex=EXERCISES[exercise];
- modal(`<div class="eyebrow">CAMERA &amp; ANGLE CALIBRATION GUIDE</div><h2>${ex.name} Setup Requirements</h2><p>To ensure 100% detection precision and zero tracking dropouts, follow these biomechanical positioning standards:</p><div style="background:#f4f7ee;border:1px solid #dce5d2;border-radius:8px;padding:16px;margin:16px 0"><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:11.5px"><div><b style="color:#202b25">Optimal Distance:</b><br><span style="color:#57674d">${g.dist}</span></div><div><b style="color:#202b25">Camera Height:</b><br><span style="color:#57674d">${g.height}</span></div><div><b style="color:#202b25">Viewing Angle:</b><br><span style="color:#57674d">${g.angle}</span></div><div><b style="color:#202b25">Required Framing:</b><br><span style="color:#57674d">${g.frame}</span></div></div></div><div style="margin-top:14px"><b style="font-size:11.5px;color:#202b25;display:block;margin-bottom:6px">Alignment &amp; Tracking Best Practices:</b><ul style="margin:0;padding-left:18px;font-size:11px;line-height:1.8;color:#5a674e">${g.cues.map(c=>`<li>${c}</li>`).join('')}<li><b>Lighting:</b> Face your light source; avoid bright windows directly behind you.</li><li><b>Stability:</b> Rest phone/camera on a stable shelf, desk, or tripod (avoid handheld jitter).</li></ul></div><div class="confirm-row" style="margin-top:20px"><button class="primary" id="guideCloseBtn">Got it, let’s practice →</button></div>`);
+ modal(`<div class="eyebrow">CAMERA &amp; ANGLE CALIBRATION GUIDE</div><h2>${ex.name} Setup Requirements</h2><p>For better tracking, follow these camera guidelines. No camera positioning guarantees perfect detection:</p><div style="background:#f4f7ee;border:1px solid #dce5d2;border-radius:8px;padding:16px;margin:16px 0"><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:11.5px"><div><b style="color:#202b25">Optimal Distance:</b><br><span style="color:#57674d">${g.dist}</span></div><div><b style="color:#202b25">Camera Height:</b><br><span style="color:#57674d">${g.height}</span></div><div><b style="color:#202b25">Viewing Angle:</b><br><span style="color:#57674d">${g.angle}</span></div><div><b style="color:#202b25">Required Framing:</b><br><span style="color:#57674d">${g.frame}</span></div></div></div><div style="margin-top:14px"><b style="font-size:11.5px;color:#202b25;display:block;margin-bottom:6px">Alignment &amp; Tracking Best Practices:</b><ul style="margin:0;padding-left:18px;font-size:11px;line-height:1.8;color:#5a674e">${g.cues.map(c=>`<li>${c}</li>`).join('')}<li><b>Lighting:</b> Face your light source; avoid bright windows directly behind you.</li><li><b>Stability:</b> Rest phone/camera on a stable shelf, desk, or tripod (avoid handheld jitter).</li></ul></div><div class="confirm-row" style="margin-top:20px"><button class="primary" id="guideCloseBtn">Got it, let’s practice →</button></div>`);
  $('#guideCloseBtn').onclick=()=>$('#modal').close();
 }
 if($('#cameraCalibrateBtn'))$('#cameraCalibrateBtn').onclick=showCameraGuideModal;
@@ -54,7 +54,7 @@ window.addEventListener('keydown',e=>{
   if(expandBtn){expandBtn.innerHTML=expandSvg;expandBtn.title='Toggle Fullscreen';}
  }
 });
-function resetInsights(){$('#repCount').textContent='00';$('#repProgress').style.width='0%';$('#angleValue').innerHTML='—<em>°</em>';$('#phaseValue').textContent='Waiting';$('#feedbackText').textContent='Your feedback will appear here once a session starts.';if($('#formScoreValue'))$('#formScoreValue').innerHTML='100<em>%</em>';if($('#cadenceValue'))$('#cadenceValue').textContent='Optimal';}
+function resetInsights(){$('#repCount').textContent='00';$('#repProgress').style.width='0%';$('#angleValue').innerHTML='—<em>°</em>';$('#phaseValue').textContent='Waiting';$('#feedbackText').textContent='Your feedback will appear here once a session starts.';if($('#formScoreValue'))$('#formScoreValue').textContent='Not assessed';if($('#cadenceValue'))$('#cadenceValue').textContent='Optimal';}
 let audioCtx=null;
 function playSound(type='rep'){
  try{
@@ -80,7 +80,7 @@ function playSound(type='rep'){
   }
  }catch{}
 }
-let sessionFormScores=[],sessionFormScore=100,lastRepTimeStamp=0;
+let sessionFormScores=[],sessionFormScore=null,lastRepTimeStamp=0,lastVoiceCue='',lastVoiceCueAt=0;
 function panelState(state){$('#cameraStatus').textContent=state;$('#modeTag').textContent=state;}
 async function loadModel(){if(model)return;panelState('LOADING POSE MODEL…');const {PoseLandmarker,FilesetResolver}=await import('./vendor/mediapipe/vision_bundle.mjs');const vision=await FilesetResolver.forVisionTasks('./vendor/mediapipe/wasm');const opts={baseOptions:{modelAssetPath:'./models/pose_landmarker_lite.task'},runningMode:'VIDEO',numPoses:1,minPoseDetectionConfidence:.65,minPosePresenceConfidence:.65,minTrackingConfidence:.65};try{model=await PoseLandmarker.createFromOptions(vision,{...opts,baseOptions:{...opts.baseOptions,delegate:'GPU'}})}catch{model=await PoseLandmarker.createFromOptions(vision,opts)}}
 async function enableCamera(){if(session)return;$('#enableCamera').disabled=true;$('#demoBtn').disabled=true;try{if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera requires HTTPS or localhost in a supported browser.');stopSource();await loadModel();stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:960},height:{ideal:720},facingMode:'user'},audio:false});video.srcObject=stream;await video.play();source='camera';applyPrefs();$('#cameraEmpty').hidden=true;$('.camera-panel').classList.add('live');$('#startBtn').disabled=false;panelState('CAMERA READY');$('#feedbackText').textContent='Position your full body sideways, then start your session.';lastVideo=-1;loop();}catch(e){stopSource();panelState('CAMERA UNAVAILABLE');toast(e.name==='NotAllowedError'?'Camera permission denied. Allow access in browser settings, or try simulation.':`Camera setup failed: ${e.message}. Try simulation or retry.`);}finally{$('#enableCamera').disabled=false;$('#demoBtn').disabled=false;}}
@@ -91,13 +91,13 @@ $('#demoBtn').onclick=startSimulation;
 function currentDuration(){return elapsed+(session&&!paused?Date.now()-tickStart:0)}
 function formatTime(ms){const sec=Math.floor(ms/1000);return `${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`}
 function updateTimer(){$('#timer').textContent=formatTime(currentDuration())}
-function startSession(){if(!source||session)return;session=true;paused=false;elapsed=0;tickStart=Date.now();resetInsights();sessionFormScores=[];sessionFormScore=100;lastRepTimeStamp=Date.now();updateTimer();counter=new RepCounter(exercise);measurements=0;validSamples=0;simStart=performance.now();$('#startBtn').hidden=true;$('#pauseBtn').hidden=false;$('#finishBtn').hidden=false;$$('.exercise').forEach(b=>b.disabled=true);$('#minus').disabled=$('#plus').disabled=true;panelState(source==='simulation'?'SIMULATION · RUNNING':'SESSION LIVE');$('#liveTip').hidden=false;toast(source==='simulation'?'Simulation started. These reps are synthetic.':'Session started. Hold the extended position first.');}
+function startSession(){if(!source||session)return;session=true;paused=false;elapsed=0;tickStart=Date.now();resetInsights();sessionFormScores=[];sessionFormScore=null;lastRepTimeStamp=0;lastVoiceCue='';lastVoiceCueAt=0;updateTimer();counter=new RepCounter(exercise);measurements=0;validSamples=0;simStart=performance.now();$('#startBtn').hidden=true;$('#pauseBtn').hidden=false;$('#finishBtn').hidden=false;$$('.exercise').forEach(b=>b.disabled=true);$('#minus').disabled=$('#plus').disabled=true;panelState(source==='simulation'?'SIMULATION · RUNNING':'SESSION LIVE');$('#liveTip').hidden=false;toast(source==='simulation'?'Simulation started. These reps are synthetic.':'Session started. Hold the extended position first.');}
 $('#startBtn').onclick=startSession;
 $('#pauseBtn').onclick=()=>{if(!session)return;if(!paused){elapsed=currentDuration();paused=true;counter.resetCycle();$('#pauseBtn').textContent='Resume';panelState('PAUSED');$('#liveTip').textContent='Paused · Reposition before resuming';}else{paused=false;tickStart=Date.now();counter.resetCycle();$('#pauseBtn').textContent='Pause';panelState(source==='simulation'?'SIMULATION · RUNNING':'SESSION LIVE');}};
 $('#finishBtn').onclick=async()=>{
  if(!session)return;
  const duration=Math.round(currentDuration()/1000);
- const avgCadence=$('#cadenceValue')?$('#cadenceValue').textContent:'Optimal';
+ const avgCadence=$('#cadenceValue')?$('#cadenceValue').textContent:'Not measured';
  const row={id:typeof crypto.randomUUID==='function'?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join(''),exercise,reps:counter.reps,target,duration,source,created_at:new Date().toISOString(),tracking:measurements?Math.round(validSamples/measurements*100):0,formScore:sessionFormScore,cadence:avgCadence};
  session=false;paused=false;
  $('#startBtn').hidden=false;$('#pauseBtn').hidden=true;$('#pauseBtn').textContent='Pause';$('#finishBtn').hidden=true;
@@ -179,7 +179,7 @@ function drawSkeleton(lm){
  if(feetCropped) alignNotice = 'ALIGNMENT: STEP BACK TO INCLUDE FEET & ANKLES';
  else if(headCropped) alignNotice = 'ALIGNMENT: TILT CAMERA UP TO INCLUDE HEAD';
  else if(armCropped) alignNotice = 'ALIGNMENT: KEEP WORKING ARM IN FRAME';
- else alignNotice = 'CAMERA ALIGNMENT OPTIMAL · 90° SIDE VIEW';
+ else alignNotice = 'JOINTS VISIBLE · CHECK SIDE VIEW';
  ctx.font = '600 10px Manrope, sans-serif';
  const tw = ctx.measureText(alignNotice).width;
  const bx = Math.round((canvas.width - tw) / 2 - 10), by = 24;
@@ -402,6 +402,16 @@ function feedback(result,measurement,reason='',frameGap=0){
  else text=result.phase==='Return up'?`Lowering detected. Return to at least ${EXERCISES[exercise].up}° to count.`:result.phase==='Ready'?`Ready. Bend to ${EXERCISES[exercise].down}° or below, then return.`:`Current angle ${Math.round(result.angle)}°. Thresholds: ${EXERCISES[exercise].down}° down / ${EXERCISES[exercise].up}° up.`;
  $('#feedbackText').textContent=text;
  $('#liveTip').textContent=text;
+ // Offline, rate-limited actionable feedback; no LLM needed in the frame loop.
+ if(session&&!paused&&source==='camera'&&measurement&&frameGap<=350){
+  let voiceCue='';
+  if(exercise==='pushup'&&measurement.alignment!=null&&measurement.alignment<155)voiceCue='Keep your shoulders, hips and ankles aligned. Reset your plank.';
+  else if((exercise==='bicep_curl'||exercise==='hammer_curl')&&measurement.alignment!=null&&measurement.alignment>40)voiceCue='Keep your upper arm still. Avoid swinging your elbow.';
+  else if(result.angle<EXERCISES[exercise].min)voiceCue='Control your range. Do not force the bend.';
+  const ts=Date.now();
+  if(voiceCue&&voiceCue!==lastVoiceCue&&ts-lastVoiceCueAt>=7000){lastVoiceCue=voiceCue;lastVoiceCueAt=ts;speak(voiceCue,true);}
+  else if(!voiceCue&&ts-lastVoiceCueAt>=3000){lastVoiceCue='';}
+ }
  if(result.counted){
   playSound(result.reps>=target?'complete':'rep');
   const repEl=$('#repCount');
@@ -409,18 +419,17 @@ function feedback(result,measurement,reason='',frameGap=0){
   const nowTs=Date.now();
   if(lastRepTimeStamp){
    const sec=(nowTs-lastRepTimeStamp)/1000;
-   const cad=sec<1.4?'Fast':sec>4.5?'Slow':'Optimal';
+   const cad=sec<1.4?'Fast':sec>4.5?'Slow':'Steady';
    if($('#cadenceValue'))$('#cadenceValue').textContent=cad;
   }
   lastRepTimeStamp=nowTs;
-  let repAcc=100;
-  if(measurement?.alignment!==null&&measurement?.alignment!==undefined){
-   if(exercise==='pushup'&&measurement.alignment<155)repAcc=Math.max(68,Math.round(measurement.alignment/1.65));
-   else if((exercise==='bicep_curl'||exercise==='hammer_curl')&&measurement.alignment>35)repAcc=Math.max(65,Math.round(100-(measurement.alignment-35)*1.4));
-  }
-  sessionFormScores.push(repAcc);
-  sessionFormScore=Math.round(sessionFormScores.reduce((a,b)=>a+b,0)/sessionFormScores.length);
-  if($('#formScoreValue'))$('#formScoreValue').innerHTML=`${sessionFormScore}<em>%</em>`;
+  // Observable landmark-derived cues, not unvalidated biomechanical scores.
+  const cue=measurement?.alignment;
+  let quality='Range only';
+  if(exercise==='pushup')quality=cue==null?'Alignment unavailable':cue<155?'Check plank':'Plank aligned';
+  else if(exercise==='bicep_curl'||exercise==='hammer_curl')quality=cue==null?'Elbow cue unavailable':cue>40?'Check elbow':'Elbow steady';
+  else quality='Depth threshold met';
+  if($('#formScoreValue'))$('#formScoreValue').textContent=quality;
   speak(String(result.reps));
   if(result.reps===target){
    toast('Rep target reached. Outstanding form. Finish & save when you’re ready.');
@@ -433,7 +442,7 @@ function feedback(result,measurement,reason='',frameGap=0){
 function loop(now=performance.now()){if(!source)return;raf=requestAnimationFrame(loop);if(now-lastInference<75)return;const frameGap=now-lastInference;lastInference=now;try{if(source==='simulation'){canvas.width=900;canvas.height=640;ctx.clearRect(0,0,900,640);const m=synthetic(now);if(session&&!paused){measurements++;validSamples++;feedback(counter.update(m.angle,now),m);}return;}if(video.readyState<2||video.currentTime===lastVideo)return;lastVideo=video.currentTime;canvas.width=video.videoWidth;canvas.height=video.videoHeight;ctx.clearRect(0,0,canvas.width,canvas.height);const begin=performance.now(),r=model.detectForVideo(video,now);$('#fpsText').textContent=Math.round(performance.now()-begin)+' MS / INFERENCE';if(r.landmarks?.[0])drawSkeleton(r.landmarks[0]);const {measurement:m,reason}=poseDiagnostic(r.landmarks?.[0],r.worldLandmarks?.[0],exercise);if(session&&!paused){measurements++;if(m)validSamples++;feedback(counter.update(m?.angle??null,now),m,reason,frameGap);}else if(!session){$('#angleValue').innerHTML=m?`${Math.round(m.angle)}<em>°</em>`:'—<em>°</em>';$('#phaseValue').textContent=m?'Preview · not counting':'Reposition';$('#feedbackText').textContent=m?'Body detected. Press Start session to count repetitions.':reason;}}catch(e){if(session){elapsed=currentDuration();paused=true;$('#pauseBtn').textContent='Resume';}panelState('ANALYSIS ERROR');toast('Pose analysis failed. Finish your session, then reload and retry.');cancelAnimationFrame(raf);}}
 function stats(){const real=history.filter(x=>x.source==='camera');$('#totalSessions').innerHTML=`${real.length} <em>sessions</em>`;$('#totalReps').innerHTML=`${real.reduce((s,x)=>s+x.reps,0)} <em>reps</em>`;$('#totalMinutes').innerHTML=`${Math.floor(real.reduce((s,x)=>s+x.duration,0)/60)} <em>minutes</em>`;}
 function escape(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function renderHistory(){const q=$('#historySearch').value.toLowerCase(),filter=$('#historyFilter').value;const rows=history.filter(x=>(EXERCISES[x.exercise]?.name??'').toLowerCase().includes(q)&&(filter==='all'||filter===x.source));$('#historyList').innerHTML=rows.length?rows.map(x=>`<article class="history-entry"><div><h3>${escape(EXERCISES[x.exercise]?.name??x.exercise)} <span class="source-tag">${x.source==='simulation'?'SIMULATION':'CAMERA'}</span> <span class="source-tag score-tag">${x.formScore??95}% FORM</span></h3><small>${escape(new Date(x.created_at).toLocaleString())}</small></div><div class="hist-stat">${x.reps}<small>REPS / ${x.target}</small></div><div class="hist-stat">${formatTime(x.duration*1000)}<small>ACTIVE TIME</small></div><div class="hist-stat">${x.cadence||'Optimal'}<small>TEMPO</small></div><button class="icon-btn delete-session" data-id="${escape(x.id)}" title="Delete session">×</button></article>`).join(''):`<div class="empty-state"><div class="eyebrow">A FRESH START</div><h3>${history.length?'No sessions match your filter.':'Your story starts with one session.'}</h3><p>${history.length?'Try a different movement or session source.':'Complete a camera workout or try a labelled simulation to see your history here.'}</p><button class="primary" id="emptyStart">Open workout studio →</button></div>`;$('#emptyStart')?.addEventListener('click',()=>navigate('studio'));$$('.delete-session').forEach(b=>b.onclick=()=>{modal('<h2>Delete this session?</h2><p>This removes the saved summary permanently.</p><div class="confirm-row"><button class="danger" id="confirmDelete">Delete session</button><button class="outline" id="cancelDelete">Keep it</button></div>');$('#cancelDelete').onclick=()=>$('#modal').close();$('#confirmDelete').onclick=async()=>{try{if(user){const r=await fetch('/api/sessions/'+encodeURIComponent(b.dataset.id),{method:'DELETE'});if(!r.ok)throw Error('Delete failed');}history=history.filter(x=>x.id!==b.dataset.id);if(!user)localStorage.setItem('fv-history',JSON.stringify(history));$('#modal').close();stats();renderHistory();toast('Session deleted.')}catch{toast('Could not delete this session. Try again.')}}});}
+function renderHistory(){const q=$('#historySearch').value.toLowerCase(),filter=$('#historyFilter').value;const rows=history.filter(x=>(EXERCISES[x.exercise]?.name??'').toLowerCase().includes(q)&&(filter==='all'||filter===x.source));$('#historyList').innerHTML=rows.length?rows.map(x=>`<article class="history-entry"><div><h3>${escape(EXERCISES[x.exercise]?.name??x.exercise)} <span class="source-tag">${x.source==='simulation'?'SIMULATION':'CAMERA'}</span> <span class="source-tag score-tag">${x.formScore===undefined||x.formScore===null?'TRACKING ONLY':`${x.formScore}% EST.`}</span></h3><small>${escape(new Date(x.created_at).toLocaleString())}</small></div><div class="hist-stat">${x.reps}<small>REPS / ${x.target}</small></div><div class="hist-stat">${formatTime(x.duration*1000)}<small>ACTIVE TIME</small></div><div class="hist-stat">${x.cadence||'Optimal'}<small>TEMPO</small></div><button class="icon-btn delete-session" data-id="${escape(x.id)}" title="Delete session">×</button></article>`).join(''):`<div class="empty-state"><div class="eyebrow">A FRESH START</div><h3>${history.length?'No sessions match your filter.':'Your story starts with one session.'}</h3><p>${history.length?'Try a different movement or session source.':'Complete a camera workout or try a labelled simulation to see your history here.'}</p><button class="primary" id="emptyStart">Open workout studio →</button></div>`;$('#emptyStart')?.addEventListener('click',()=>navigate('studio'));$$('.delete-session').forEach(b=>b.onclick=()=>{modal('<h2>Delete this session?</h2><p>This removes the saved summary permanently.</p><div class="confirm-row"><button class="danger" id="confirmDelete">Delete session</button><button class="outline" id="cancelDelete">Keep it</button></div>');$('#cancelDelete').onclick=()=>$('#modal').close();$('#confirmDelete').onclick=async()=>{try{if(user){const r=await fetch('/api/sessions/'+encodeURIComponent(b.dataset.id),{method:'DELETE'});if(!r.ok)throw Error('Delete failed');}history=history.filter(x=>x.id!==b.dataset.id);if(!user)localStorage.setItem('fv-history',JSON.stringify(history));$('#modal').close();stats();renderHistory();toast('Session deleted.')}catch{toast('Could not delete this session. Try again.')}}});}
 $('#historySearch').oninput=renderHistory;$('#historyFilter').onchange=renderHistory;
 function download(content,name,type){const a=document.createElement('a');const url=URL.createObjectURL(new Blob([content],{type}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 $('#exportBtn').onclick=()=>{if(!history.length){toast('Complete a session first.');return}download('Date,Movement,Source,Reps,Target,Duration seconds,Tracking availability percent\n'+history.map(x=>[x.created_at,EXERCISES[x.exercise].name,x.source,x.reps,x.target,x.duration,x.tracking].join(',')).join('\n'),'fitvision-sessions.csv','text/csv')};
