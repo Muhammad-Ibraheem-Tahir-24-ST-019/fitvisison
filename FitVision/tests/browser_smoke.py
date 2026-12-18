@@ -30,7 +30,10 @@ with tempfile.TemporaryDirectory() as tmp:
             page.goto('http://127.0.0.1:8000/')
             page.locator('#demoBtn').click()
             page.locator('#startBtn').click()
-            page.wait_for_function("Number(document.querySelector('#repCount').textContent)>=1",timeout=20000)
+            for _ in range(80):
+                if int(page.locator('#repCount').inner_text())>=1:break
+                page.wait_for_timeout(250)
+            else: raise AssertionError('Simulation did not count a rep: '+str(errors))
             page.locator('#finishBtn').click()
             page.wait_for_selector('#reviewSummary')
             assert 'TRACKING AVAILABILITY' in page.locator('#modal').inner_text()
@@ -42,7 +45,13 @@ with tempfile.TemporaryDirectory() as tmp:
             page.locator('#closeModal').click()
             page.locator('[data-page=studio]').click()
             page.locator('#enableCamera').click()
-            page.wait_for_function("document.querySelector('#cameraStatus').textContent.includes('CAMERA READY')",timeout=90000)
+            for _ in range(180):
+                state=page.locator('#cameraStatus').inner_text()
+                if 'CAMERA READY' in state:break
+                if 'UNAVAILABLE' in state or 'ERROR' in state:
+                    raise AssertionError(state+': '+page.locator('#toast').inner_text())
+                page.wait_for_timeout(500)
+            else: raise AssertionError('Camera initialization did not finish: '+str(errors))
             page.wait_for_timeout(1000)
             assert page.locator('#cameraStatus').inner_text() != 'ANALYSIS ERROR'
             assert not errors,errors
