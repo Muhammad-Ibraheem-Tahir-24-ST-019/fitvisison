@@ -74,3 +74,46 @@ def test_bundled_camera_assets():
     assert 'cdn.jsdelivr.net' not in source
     assert "./vendor/mediapipe/vision_bundle.mjs" in source
     assert "./models/pose_landmarker_lite.task" in source
+
+def test_rep_data_persists():
+    c=TestClient(server.app)
+    assert register(c,'reps@example.test').status_code==201
+    workout={'id':'detailed','exercise':'bicep_curl','reps':1,'target':10,'duration':5,'source':'camera','tracking':85,'created_at':'2026-10-23T12:00:00Z',
+             'rep_details':[{'index':1,'min':65,'max':160,'seconds':2.2,'side':'left','cue':True}]}
+    assert c.post('/api/sessions',json=workout).status_code==201
+    assert c.get('/api/sessions').json()[0]['rep_details']==workout['rep_details']
+    assert c.post('/api/sessions',json={**workout,'id':'invalid-rep','rep_details':[{'index':2,'min':65,'max':160,'seconds':2.2}]}).status_code==422
+
+def test_hosted_local_services_disabled():
+    old=server.LOCAL_COACH
+    try:
+        server.LOCAL_COACH=False
+        c=TestClient(server.app,base_url='http://127.0.0.1:8000',client=('127.0.0.1',40000))
+        assert c.get('/api/voice/status').status_code==404
+        assert c.get('/api/ollama/status').status_code==404
+        assert c.post('/api/voice/speak',json={'text':'test'}).status_code==404
+        assert c.post('/api/ollama/coach',json={'exercise':'squat'}).status_code==404
+    finally:
+        server.LOCAL_COACH=old
+
+def test_local_voice_and_model_origin_guard():
+    old=server.LOCAL_COACH
+    old_status=server.get_ollama_status
+    old_voice=server.voice_backend
+    try:
+        server.LOCAL_COACH=True
+        server.get_ollama_status=lambda: {'running':False,'models':[]}
+        server.voice_backend=lambda: None
+        c=TestClient(server.app,base_url='http://127.0.0.1:8000',client=('127.0.0.1',40000))
+        assert c.get('/api/voice/status').json()=={'available':False}
+        assert c.post('/api/voice/speak',json={'text':'test'}).status_code==403
+        headers={'Origin':'http://127.0.0.1:8000'}
+        assert c.post('/api/ollama/coach',json={'exercise':'squat'},headers=headers).status_code==503
+        assert c.post('/api/ollama/coach',json={'exercise':'anything'},headers=headers).status_code==422
+        assert c.post('/api/voice/speak',json={'text':'x'*241},headers=headers).status_code==422
+        remote=TestClient(server.app,base_url='http://127.0.0.1:8000',client=('192.0.2.10',40000))
+        assert remote.get('/api/voice/status').status_code==404
+    finally:
+        server.LOCAL_COACH=old
+        server.get_ollama_status=old_status
+        server.voice_backend=old_voice

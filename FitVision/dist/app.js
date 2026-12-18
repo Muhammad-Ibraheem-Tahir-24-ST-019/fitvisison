@@ -1,7 +1,8 @@
 import {EXERCISES,RepCounter,poseDiagnostic} from './engine.js';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}};
-let prefs=read('fv-prefs',{name:'',mirror:true,skeleton:true,apiKey:'',coachMode:'local'}),history=read('fv-history',[]),user=null,api=false,exercise='squat',target=10,counter=new RepCounter(exercise),source=null,stream=null,model=null,session=false,paused=false,elapsed=0,tickStart=0,raf=null,lastVideo=-1,lastInference=0,simStart=0,measurements=0,validSamples=0,currentPage='studio',coachMode=read('fv-prefs',{}).coachMode||'local';
+let prefs=read('fv-prefs',{name:'',mirror:true,skeleton:true,coachMode:'local',voice:true}),history=read('fv-history',[]),user=null,api=false,exercise='squat',target=10,counter=new RepCounter(exercise),source=null,stream=null,model=null,session=false,paused=false,elapsed=0,tickStart=0,raf=null,lastVideo=-1,lastInference=0,simStart=0,measurements=0,validSamples=0,currentPage='studio',coachMode=read('fv-prefs',{}).coachMode==='ollama'?'ollama':'local';
+delete prefs.apiKey;
 let timerInterval=setInterval(()=>{if(session&&!paused)updateTimer()},300);
 const video=$('#video'),canvas=$('#overlay'),ctx=canvas.getContext('2d');
 function toast(msg){$('#toast').textContent=msg;$('#toast').classList.add('show');clearTimeout(toast.id);toast.id=setTimeout(()=>$('#toast').classList.remove('show'),4000)}
@@ -54,7 +55,7 @@ window.addEventListener('keydown',e=>{
   if(expandBtn){expandBtn.innerHTML=expandSvg;expandBtn.title='Toggle Fullscreen';}
  }
 });
-function resetInsights(){$('#repCount').textContent='00';$('#repProgress').style.width='0%';$('#angleValue').innerHTML='—<em>°</em>';$('#phaseValue').textContent='Waiting';$('#feedbackText').textContent='Your feedback will appear here once a session starts.';if($('#formScoreValue'))$('#formScoreValue').textContent='Not assessed';if($('#cadenceValue'))$('#cadenceValue').textContent='Optimal';}
+function resetInsights(){$('#repCount').textContent='00';$('#repProgress').style.width='0%';$('#angleValue').innerHTML='—<em>°</em>';$('#phaseValue').textContent='Waiting';$('#feedbackText').textContent='Your feedback will appear here once a session starts.';if($('#formScoreValue'))$('#formScoreValue').textContent='Not assessed';if($('#cadenceValue'))$('#cadenceValue').textContent='Not measured';if($('#sideValue'))$('#sideValue').textContent='—';if($('#balanceValue'))$('#balanceValue').textContent='—';if($('#rangeValue'))$('#rangeValue').textContent='—';}
 let audioCtx=null;
 function playSound(type='rep'){
  try{
@@ -80,25 +81,25 @@ function playSound(type='rep'){
   }
  }catch{}
 }
-let sessionFormScores=[],sessionFormScore=null,lastRepTimeStamp=0,lastVoiceCue='',lastVoiceCueAt=0;
+let repDetails=[],lastRepTimeStamp=0,lastVoiceCue='',lastVoiceCueAt=0,lastMeasuredFeedback='',coachRequest=0,localVoiceReady=false;
 function panelState(state){$('#cameraStatus').textContent=state;$('#modeTag').textContent=state;}
-async function loadModel(){if(model)return;panelState('LOADING POSE MODEL…');const {PoseLandmarker,FilesetResolver}=await import('./vendor/mediapipe/vision_bundle.mjs');const vision=await FilesetResolver.forVisionTasks('./vendor/mediapipe/wasm');const opts={baseOptions:{modelAssetPath:'./models/pose_landmarker_lite.task'},runningMode:'VIDEO',numPoses:1,minPoseDetectionConfidence:.65,minPosePresenceConfidence:.65,minTrackingConfidence:.65};try{model=await PoseLandmarker.createFromOptions(vision,{...opts,baseOptions:{...opts.baseOptions,delegate:'GPU'}})}catch{model=await PoseLandmarker.createFromOptions(vision,opts)}}
-async function enableCamera(){if(session)return;$('#enableCamera').disabled=true;$('#demoBtn').disabled=true;try{if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera requires HTTPS or localhost in a supported browser.');stopSource();await loadModel();stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:960},height:{ideal:720},facingMode:'user'},audio:false});video.srcObject=stream;await video.play();source='camera';applyPrefs();$('#cameraEmpty').hidden=true;$('.camera-panel').classList.add('live');$('#startBtn').disabled=false;panelState('CAMERA READY');$('#feedbackText').textContent='Position your full body sideways, then start your session.';lastVideo=-1;loop();}catch(e){stopSource();panelState('CAMERA UNAVAILABLE');toast(e.name==='NotAllowedError'?'Camera permission denied. Allow access in browser settings, or try simulation.':`Camera setup failed: ${e.message}. Try simulation or retry.`);}finally{$('#enableCamera').disabled=false;$('#demoBtn').disabled=false;}}
+async function loadModel(){if(model)return;panelState('LOADING POSE MODEL…');const {PoseLandmarker,FilesetResolver}=await import('./vendor/mediapipe/vision_bundle.mjs');const vision=await FilesetResolver.forVisionTasks('./vendor/mediapipe/wasm');const opts={baseOptions:{modelAssetPath:'./models/pose_landmarker_lite.task'},runningMode:'VIDEO',numPoses:1,minPoseDetectionConfidence:.65,minPosePresenceConfidence:.65,minTrackingConfidence:.65};model=await PoseLandmarker.createFromOptions(vision,{...opts,baseOptions:{...opts.baseOptions,delegate:'CPU'}})}
+async function enableCamera(){if(session)return;$('#enableCamera').disabled=true;$('#demoBtn').disabled=true;try{if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera requires HTTPS or localhost in a supported browser.');stopSource();await loadModel();stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},frameRate:{ideal:15,max:24},facingMode:'user'},audio:false});video.srcObject=stream;await video.play();source='camera';applyPrefs();$('#cameraEmpty').hidden=true;$('.camera-panel').classList.add('live');$('#startBtn').disabled=false;panelState('CAMERA READY');$('#feedbackText').textContent='Position your full body sideways, then start your session.';lastVideo=-1;lastInference=0;loop();}catch(e){stopSource();panelState('CAMERA UNAVAILABLE');toast(e.name==='NotAllowedError'?'Camera permission denied. Allow access in browser settings, or try simulation.':`Camera setup failed: ${e.message}. Try simulation or retry.`);}finally{$('#enableCamera').disabled=false;$('#demoBtn').disabled=false;}}
 $('#enableCamera').onclick=enableCamera;
-function stopSource(){cancelAnimationFrame(raf);raf=null;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;source=null;$('.camera-panel').classList.remove('live');$('#fpsText').textContent='LOCAL PROCESSING';ctx.clearRect(0,0,canvas.width,canvas.height);$('#cameraEmpty').hidden=false;$('#startBtn').disabled=true;$('#liveTip').hidden=true;$('#positionText').textContent='Side view · Full body in frame';panelState('CAMERA OFF');}
+function stopSource(){if($('#modelNote'))$('#modelNote').textContent='';coachRequest++;stopSpeech();cancelAnimationFrame(raf);raf=null;stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;source=null;$('.camera-panel').classList.remove('live');$('#fpsText').textContent='LOCAL PROCESSING';ctx.clearRect(0,0,canvas.width,canvas.height);$('#cameraEmpty').hidden=false;$('#startBtn').disabled=true;$('#liveTip').hidden=true;$('#positionText').textContent='Side view · Full body in frame';panelState('CAMERA OFF');}
 function startSimulation(){if(session)return;stopSource();source='simulation';applyPrefs();$('#cameraEmpty').hidden=true;$('#startBtn').disabled=false;$('#positionText').textContent='SIMULATED LANDMARKS · NOT A CAMERA TEST';$('#fpsText').textContent='SYNTHETIC DEMONSTRATION';panelState('SIMULATION READY');$('#feedbackText').textContent='Synthetic movement, for demonstrating the workflow only.';simStart=performance.now();loop();}
 $('#demoBtn').onclick=startSimulation;
 function currentDuration(){return elapsed+(session&&!paused?Date.now()-tickStart:0)}
 function formatTime(ms){const sec=Math.floor(ms/1000);return `${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`}
 function updateTimer(){$('#timer').textContent=formatTime(currentDuration())}
-function startSession(){if(!source||session)return;session=true;paused=false;elapsed=0;tickStart=Date.now();resetInsights();sessionFormScores=[];sessionFormScore=null;lastRepTimeStamp=0;lastVoiceCue='';lastVoiceCueAt=0;updateTimer();counter=new RepCounter(exercise);measurements=0;validSamples=0;simStart=performance.now();$('#startBtn').hidden=true;$('#pauseBtn').hidden=false;$('#finishBtn').hidden=false;$$('.exercise').forEach(b=>b.disabled=true);$('#minus').disabled=$('#plus').disabled=true;panelState(source==='simulation'?'SIMULATION · RUNNING':'SESSION LIVE');$('#liveTip').hidden=false;toast(source==='simulation'?'Simulation started. These reps are synthetic.':'Session started. Hold the extended position first.');}
+function startSession(){if(!source||session)return;session=true;paused=false;elapsed=0;tickStart=Date.now();resetInsights();repDetails=[];lastMeasuredFeedback='';coachRequest++;lastRepTimeStamp=0;lastVoiceCue='';lastVoiceCueAt=0;updateTimer();counter=new RepCounter(exercise);measurements=0;validSamples=0;simStart=performance.now();$('#startBtn').hidden=true;$('#pauseBtn').hidden=false;$('#finishBtn').hidden=false;$$('.exercise').forEach(b=>b.disabled=true);$('#minus').disabled=$('#plus').disabled=true;panelState(source==='simulation'?'SIMULATION · RUNNING':'SESSION LIVE');$('#liveTip').hidden=false;toast(source==='simulation'?'Simulation started. These reps are synthetic.':'Session started. Hold the extended position first.');if(source==='camera')speak('Session started. Set up in the extended position.',true);}
 $('#startBtn').onclick=startSession;
-$('#pauseBtn').onclick=()=>{if(!session)return;if(!paused){elapsed=currentDuration();paused=true;counter.resetCycle();$('#pauseBtn').textContent='Resume';panelState('PAUSED');$('#liveTip').textContent='Paused · Reposition before resuming';}else{paused=false;tickStart=Date.now();counter.resetCycle();$('#pauseBtn').textContent='Pause';panelState(source==='simulation'?'SIMULATION · RUNNING':'SESSION LIVE');}};
+$('#pauseBtn').onclick=()=>{if(!session)return;if(!paused){elapsed=currentDuration();paused=true;coachRequest++;stopSpeech();counter.resetCycle();lastRepTimeStamp=0;$('#pauseBtn').textContent='Resume';panelState('PAUSED');$('#liveTip').textContent='Paused · Reposition before resuming';}else{paused=false;tickStart=Date.now();counter.resetCycle();$('#pauseBtn').textContent='Pause';panelState(source==='simulation'?'SIMULATION · RUNNING':'SESSION LIVE');}};
 $('#finishBtn').onclick=async()=>{
  if(!session)return;
  const duration=Math.round(currentDuration()/1000);
- const avgCadence=$('#cadenceValue')?$('#cadenceValue').textContent:'Not measured';
- const row={id:typeof crypto.randomUUID==='function'?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join(''),exercise,reps:counter.reps,target,duration,source,created_at:new Date().toISOString(),tracking:measurements?Math.round(validSamples/measurements*100):0,formScore:sessionFormScore,cadence:avgCadence};
+ const avgCadence=repDetails.length? (repDetails.reduce((a,r)=>a+r.seconds,0)/repDetails.length).toFixed(1)+' s/rep':'Not measured';
+ const row={id:typeof crypto.randomUUID==='function'?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join(''),exercise,reps:counter.reps,target,duration,source,created_at:new Date().toISOString(),tracking:measurements?Math.round(validSamples/measurements*100):0,rep_details:repDetails.slice(0,100),cadence:avgCadence};
  session=false;paused=false;
  $('#startBtn').hidden=false;$('#pauseBtn').hidden=true;$('#pauseBtn').textContent='Pause';$('#finishBtn').hidden=true;
  $$('.exercise').forEach(b=>b.disabled=false);
@@ -120,9 +121,9 @@ $('#finishBtn').onclick=async()=>{
   toast('Save failed. Download the summary below to keep your session.');
  }
  stats();
- modal(`<div class="eyebrow">${row.source==='simulation'?'SIMULATED SESSION COMPLETE':'SESSION COMPLETE · GREAT WORK'}</div><h2>${row.reps>=row.target?'Target Crushed! Outstanding Form.':'Every Rep Counts. Keep Going.'}</h2><p>${EXERCISES[exercise].name} · ${saved?'Summary saved '+(user?'to your account.':'in this browser.'):'Saving failed. Download your summary to keep a copy.'}</p><div class="summary-modal"><div><strong>${row.reps}</strong><small>REPS / ${row.target}</small></div><div><strong>${row.formScore}%</strong><small>FORM ACCURACY</small></div><div><strong>${formatTime(duration*1000)}</strong><small>ACTIVE TIME</small></div><div><strong>${row.cadence}</strong><small>TEMPO</small></div></div><div class="summary-details"><span>Tracking: <b>${row.tracking}%</b></span><span>Joint: <b>${EXERCISES[exercise].joint}</b></span><span>Inflection: <b>${EXERCISES[exercise].down}° down / ${EXERCISES[exercise].up}° up</b></span></div><div class="confirm-row"><button class="primary" id="reviewSummary">View session history →</button><button class="outline" id="repeatSession"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-1px;margin-right:4px"><path d="M1 4v6h6M23 20v-6h-6"/><path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"/></svg>Repeat movement</button>${!saved?'<button class="outline" id="downloadUnsaved">Download summary</button>':''}</div>`);
+ modal(`<div class="eyebrow">${row.source==='simulation'?'SIMULATED SESSION COMPLETE':'SESSION COMPLETE · GREAT WORK'}</div><h2>${row.reps>=row.target?'Rep target reached.':'Session complete.'}</h2><p>${EXERCISES[exercise].name} · ${saved?'Summary saved '+(user?'to your account.':'in this browser.'):'Saving failed. Download your summary to keep a copy.'}</p><div class="summary-modal"><div><strong>${row.reps}</strong><small>REPS / ${row.target}</small></div><div><strong>${row.tracking}%</strong><small>TRACKING AVAILABILITY</small></div><div><strong>${formatTime(duration*1000)}</strong><small>ACTIVE TIME</small></div><div><strong>${row.cadence}</strong><small>TEMPO</small></div></div><div class="summary-details"><span>Tracking: <b>${row.tracking}%</b></span><span>Joint: <b>${EXERCISES[exercise].joint}</b></span><span>Inflection: <b>${EXERCISES[exercise].down}° down / ${EXERCISES[exercise].up}° up</b></span></div>${repReview(row.rep_details)}<div class="confirm-row"><button class="primary" id="reviewSummary">View session history →</button><button class="outline" id="repeatSession"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-1px;margin-right:4px"><path d="M1 4v6h6M23 20v-6h-6"/><path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"/></svg>Repeat movement</button>${!saved?'<button class="outline" id="downloadUnsaved">Download summary</button>':''}</div>`);
  $('#reviewSummary').onclick=()=>{$('#modal').close();navigate('history')};
- $('#repeatSession').onclick=()=>{$('#modal').close();startSimulation()};
+ $('#repeatSession').onclick=()=>{$('#modal').close();row.source==='camera'?enableCamera():startSimulation()};
  if(!saved)$('#downloadUnsaved').onclick=()=>download(JSON.stringify(row,null,2),'fitvision-unsaved-session.json','application/json');
 };
 const links=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[29,31],[28,30],[30,32]];
@@ -195,196 +196,79 @@ function drawSkeleton(lm){
 }
 let naturalVoice=null;
 function loadVoices(){
- if(!('speechSynthesis' in window))return;
- const voices=window.speechSynthesis.getVoices();
- naturalVoice=voices.find(v=>(v.name.includes('Natural')||v.name.includes('Online')||v.name.includes('Neural')||v.name.includes('Google')||v.name.includes('Samantha')||v.name.includes('Guy')||v.name.includes('Jenny'))&&v.lang.startsWith('en'))
-  ||voices.find(v=>v.lang.startsWith('en-US'))
-  ||voices.find(v=>v.lang.startsWith('en'))
-  ||voices[0];
+ const voices=window.speechSynthesis?.getVoices()||[];
+ naturalVoice=voices.find(v=>v.localService&&v.lang.startsWith('en'))||voices.find(v=>v.localService)||null;
 }
-if('speechSynthesis' in window){
- window.speechSynthesis.onvoiceschanged=loadVoices;
- loadVoices();
+if(window.speechSynthesis){window.speechSynthesis.onvoiceschanged=()=>{loadVoices();voiceStatus();};loadVoices();}
+function setCoachSpeaking(active){$('.coach-bubble')?.classList.toggle('speaking',active);$('.coach-avatar')?.classList.toggle('pulse-speaking',active);}
+function stopSpeech(){
+ window.speechSynthesis?.cancel();setCoachSpeaking(false);
+ if(localVoiceReady)fetch('/api/voice/clear',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>{});
 }
-function setCoachSpeaking(isSpeaking){
- const bubble=$('.coach-bubble'),avatar=$('.coach-avatar');
- if(bubble)bubble.classList.toggle('speaking',isSpeaking);
- if(avatar)avatar.classList.toggle('pulse-speaking',isSpeaking);
+async function voiceStatus(){
+ try{const r=await fetch('/api/voice/status');localVoiceReady=r.ok&&Boolean((await r.json()).available);}catch{localVoiceReady=false;}
+ if($('#voiceStatus'))$('#voiceStatus').textContent=naturalVoice?'Local browser voice':localVoiceReady?'Local system voice':'No offline voice available; text cues remain active.';
 }
 function speak(text,priority=false){
- try{
-  if(!window.speechSynthesis)return;
-  if($('#voiceCoachToggle')&&!$('#voiceCoachToggle').checked)return;
-  if(priority)window.speechSynthesis.cancel();
-  else if(window.speechSynthesis.speaking)return;
-  const u=new SpeechSynthesisUtterance(text);
-  if(naturalVoice)u.voice=naturalVoice;
-  u.rate=1.04;
-  u.pitch=1.0;
-  u.onstart=()=>setCoachSpeaking(true);
-  u.onend=u.onerror=()=>setCoachSpeaking(false);
-  window.speechSynthesis.speak(u);
- }catch{}
+ if(!$('#voiceCoachToggle')?.checked)return;
+ if(naturalVoice&&window.speechSynthesis){
+  try{
+   if(priority)window.speechSynthesis.cancel();else if(window.speechSynthesis.speaking)return;
+   const u=new SpeechSynthesisUtterance(text);u.voice=naturalVoice;u.rate=1.02;
+   u.onstart=()=>setCoachSpeaking(true);u.onend=u.onerror=()=>setCoachSpeaking(false);
+   window.speechSynthesis.speak(u);return;
+  }catch{}
+ }
+ if(localVoiceReady)fetch('/api/voice/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:text.slice(0,240)})}).catch(()=>{});
 }
-let ollamaActiveModel='llama3.2:3b';
+$('#voiceCoachToggle').checked=prefs.voice!==false;
+$('#voiceCoachToggle').onchange=()=>{prefs.voice=$('#voiceCoachToggle').checked;try{localStorage.setItem('fv-prefs',JSON.stringify(prefs))}catch{}if(!prefs.voice)stopSpeech();};
+$('#testVoiceBtn').onclick=async()=>{await voiceStatus();if(!naturalVoice&&!localVoiceReady){toast('Install an offline system voice. Text feedback is still available.');return;}speak('FitVision voice coach is ready.',true);};
+let ollamaActiveModel=null;
 async function checkOllamaStatus(){
  try{
-  const r=await fetch('/api/ollama/status');
-  if(r.ok){
-   const d=await r.json();
-   if(d.running&&d.models?.length){
-    ollamaActiveModel=d.models.includes('llama3.2:3b')?'llama3.2:3b':d.models[0];
-    if(coachMode==='ollama'){
-     if($('#coachModelTag'))$('#coachModelTag').textContent=`OLLAMA · ${ollamaActiveModel.toUpperCase()}`;
-     if($('#coachStatusTitle'))$('#coachStatusTitle').textContent='Ollama Local LLM Active';
-     if($('#coachMessageText'))$('#coachMessageText').textContent=`Running local ${ollamaActiveModel} on localhost:11434. 100% private, on-device AI coaching.`;
-     if($('#ollamaQuickAction'))$('#ollamaQuickAction').hidden=true;
-    }
-    return true;
-   }
+  const r=await fetch('/api/ollama/status');if(!r.ok)throw Error();
+  const d=await r.json();
+  if(d.running&&d.models?.length){
+   ollamaActiveModel=['qwen2.5:0.5b','llama3.2:1b','llama3.2:3b'].find(m=>d.models.includes(m))||d.models[0];
+   if(coachMode==='ollama'){ $('#coachModelTag').textContent='OLLAMA · '+ollamaActiveModel;$('#coachStatusTitle').textContent='Local model available';$('#coachMessageText').textContent='Measured cues remain active. Ask for optional encouragement.'; }
+   return true;
   }
  }catch{}
- if(coachMode==='ollama'){
-  if($('#coachModelTag'))$('#coachModelTag').textContent='OLLAMA OFFLINE';
-  if($('#coachStatusTitle'))$('#coachStatusTitle').textContent='Ollama Server Not Running';
-  if($('#coachMessageText'))$('#coachMessageText').textContent='Click the 1-click button below to launch your local Ollama server in the background.';
-  if($('#ollamaQuickAction'))$('#ollamaQuickAction').hidden=false;
- }
+ ollamaActiveModel=null;
+ if(coachMode==='ollama'){ $('#coachModelTag').textContent='LOCAL RULES';$('#coachStatusTitle').textContent='Ollama unavailable';$('#coachMessageText').textContent='Start Ollama locally and pull qwen2.5:0.5b. The built-in coach works without it.'; }
  return false;
 }
-
-async function startOllamaServer(){
- if($('#startOllamaBtn')){
-  $('#startOllamaBtn').disabled=true;
-  $('#startOllamaBtn').innerHTML='<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Starting Ollama server…';
- }
- toast('Starting local Ollama server in background…');
- try{
-  const r=await fetch('/api/ollama/start',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-  if(r.ok){
-   const d=await r.json();
-   await checkOllamaStatus();
-   toast('Ollama server is active with '+(d.models?.[0]||'llama3.2'));
-  }else{
-   toast('Could not start Ollama automatically. Run "ollama serve" in terminal.');
-  }
- }catch{
-  toast('Could not connect to Ollama. Run "ollama serve" in terminal.');
- }finally{
-  if($('#startOllamaBtn')){
-   $('#startOllamaBtn').disabled=false;
-   $('#startOllamaBtn').innerHTML='<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>Run Ollama Server (1-Click) ↗';
-  }
- }
-}
-if($('#startOllamaBtn'))$('#startOllamaBtn').onclick=startOllamaServer;
-
 function setCoachMode(mode){
- coachMode=mode;
- prefs.coachMode=mode;
+ $('#modelNote').textContent='';coachRequest++;coachMode=mode==='ollama'?'ollama':'local';prefs.coachMode=coachMode;
  try{localStorage.setItem('fv-prefs',JSON.stringify(prefs))}catch{}
- $('#localModelBtn')?.classList.toggle('active',mode==='local');
- $('#ollamaModelBtn')?.classList.toggle('active',mode==='ollama');
- $('#geminiModelBtn')?.classList.toggle('active',mode==='gemini');
- if($('#ollamaQuickAction'))$('#ollamaQuickAction').hidden=(mode!=='ollama');
- if(mode==='local'){
-  if($('#coachModelTag'))$('#coachModelTag').textContent='LOCAL AI (ON-DEVICE)';
-  if($('#coachStatusTitle'))$('#coachStatusTitle').textContent='Local Model Active';
-  if($('#coachMessageText'))$('#coachMessageText').textContent='Running 100% locally on-device. Instant biomechanical joint feedback with zero cloud dependency.';
-  toast('Local AI Model active (On-device & offline)');
- }else if(mode==='ollama'){
-  checkOllamaStatus();
-  toast('Switched to Local Ollama LLM (localhost:11434)');
- }else{
-  if($('#coachModelTag'))$('#coachModelTag').textContent='GEMINI FLASH (CLOUD)';
-  const hasKey=Boolean(prefs.apiKey?.trim());
-  if($('#coachStatusTitle'))$('#coachStatusTitle').textContent=hasKey?'Gemini Flash Connected':'API Key Required';
-  if($('#coachMessageText'))$('#coachMessageText').textContent=hasKey?'Cloud AI active. Gemini Flash generates personalized spoken coaching cues.':'Please add your Gemini API Key in Settings to enable Cloud AI, or continue with Local AI.';
-  if(!hasKey){
-   toast('Gemini API key is empty. Configure it in Settings or stay on Local AI.');
-  }else{
-   toast('Switched to Gemini Flash Cloud AI');
-  }
- }
+ $('#localModelBtn').classList.toggle('active',coachMode==='local');$('#ollamaModelBtn').classList.toggle('active',coachMode==='ollama');
+ if(coachMode==='ollama')checkOllamaStatus();
+ else {$('#coachModelTag').textContent='LOCAL RULES';$('#coachStatusTitle').textContent='Live movement coach';$('#coachMessageText').textContent='Joint measurements drive instant cues. No cloud service or AI model download required.';}
 }
-if($('#localModelBtn'))$('#localModelBtn').onclick=()=>setCoachMode('local');
-if($('#ollamaModelBtn'))$('#ollamaModelBtn').onclick=()=>setCoachMode('ollama');
-if($('#geminiModelBtn'))$('#geminiModelBtn').onclick=()=>setCoachMode('gemini');
-
+$('#localModelBtn').onclick=()=>setCoachMode('local');$('#ollamaModelBtn').onclick=()=>setCoachMode('ollama');
 async function runAiCoach(manual=false){
- if($('#coachStatusTitle'))$('#coachStatusTitle').textContent='Analyzing form…';
- if($('#coachMessageText'))$('#coachMessageText').textContent='Evaluating biomechanical joint data…';
- const ex=EXERCISES[exercise];
- const reps=counter.reps;
- const curAngle=Math.round(counter.filtered||165);
- const key=prefs.apiKey?.trim();
-
- if(coachMode==='ollama'){
-  try{
-   const r=await fetch('/api/ollama/coach',{
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({exercise:ex.name,reps,target,angle:curAngle,model:ollamaActiveModel})
-   });
-   if(r.ok){
-    const d=await r.json();
-    if(d.response){
-     const cleanMsg=d.response.replace(/^["']|["']$/g,'').trim();
-     if($('#coachModelTag'))$('#coachModelTag').textContent=`OLLAMA · ${(d.model||ollamaActiveModel).toUpperCase()}`;
-     if($('#coachStatusTitle'))$('#coachStatusTitle').textContent='Ollama Live Advice';
-     if($('#coachMessageText'))$('#coachMessageText').textContent=cleanMsg;
-     speak(cleanMsg,true);
-     return;
-    }
-   }
-  }catch(err){console.warn('Ollama API call failed, using local neural coach',err);}
- }
-
- if(coachMode==='gemini'&&key){
-  try{
-   const prompt=`You are FitVision AI Coach, a supportive elite biomechanist. In 1 or 2 punchy, motivational spoken sentences (max 25 words), evaluate the lifter doing ${ex.name}. Reps: ${reps}/${target}. Active joint: ${ex.joint}. Current angle: ${curAngle} deg (down target ${ex.down} deg, up target ${ex.up} deg). Give direct spoken coaching feedback.`;
-   const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${encodeURIComponent(key)}`,{
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:50,temperature:0.7}})
-   });
-   if(res.ok){
-    const data=await res.json();
-    const msg=data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    if(msg){
-     if($('#coachModelTag'))$('#coachModelTag').textContent='GEMINI 1.5 FLASH';
-     if($('#coachStatusTitle'))$('#coachStatusTitle').textContent='Gemini Live Advice';
-     if($('#coachMessageText'))$('#coachMessageText').textContent=msg;
-     speak(msg,true);
-     return;
-    }
-   }
-  }catch(err){console.warn('Gemini API call failed, using local neural coach',err);}
- }
-
- if($('#coachModelTag'))$('#coachModelTag').textContent='LOCAL AI (ON-DEVICE)';
- let title='Local Form Analysis',message='';
- if(reps===0){
-  message=`Ready for ${ex.name}. Stand tall, establish starting posture, and move with control.`;
- }else if(reps>=target){
-  title='Target Reached!';
-  message=`Great job hitting ${target} reps! Full extension maintained with clean range of motion.`;
- }else if(exercise==='pushup'){
-  message=`Keep your core braced and torso locked in a rigid plank. Full elbow extension at the top.`;
- }else if(exercise==='squat'){
-  message=`Knees tracking clean. Keep weight distributed across your whole foot as you drive up.`;
- }else if(exercise==='deadlift'){
-  message=`Strong hip hinge depth. Push the floor away and lock your hips without leaning back.`;
- }else if(exercise==='bicep_curl'){
-  message=`Elbows pinned to your torso. Squeeze your biceps hard at the top and control the negative.`;
- }else{
-  message=`Neutral grip held steady. Avoid torso momentum and control the descent down.`;
- }
- if($('#coachStatusTitle'))$('#coachStatusTitle').textContent=title;
- if($('#coachMessageText'))$('#coachMessageText').textContent=message;
- if(manual||reps===target||(reps>0&&reps%4===0))speak(message,true);
+ const token=++coachRequest,ex=EXERCISES[exercise],selectedMode=coachMode;
+ const message=source==='simulation'?'Synthetic demo only; this is not an assessment of your form.':!session?'Choose a movement and start a camera session to receive measured feedback.':lastMeasuredFeedback||'No reliable joint measurement yet. Reposition in view.';
+ $('#coachStatusTitle').textContent='Measured feedback';$('#coachMessageText').textContent=message;
+ if(manual)speak(message,true);
+ // Never call an LLM from the frame loop or use its response as form assessment.
+ if(!manual||!session||source!=='camera'||selectedMode!=='ollama'||paused)return;
+ if(!ollamaActiveModel&&!(await checkOllamaStatus()))return;
+ if(token!==coachRequest)return;
+ try{
+  const r=await fetch('/api/ollama/coach',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({exercise,reps:counter.reps,target,angle:counter.filtered,model:ollamaActiveModel}),signal:AbortSignal.timeout(15000)});
+  if(!r.ok)throw Error();
+  const d=await r.json();
+  if(token!==coachRequest||!session||paused||coachMode!==selectedMode)return;
+  if(d.response)$('#modelNote').textContent='Optional model encouragement: '+d.response;
+ }catch{if(token===coachRequest)$('#coachModelTag').textContent='LOCAL RULES · OLLAMA UNAVAILABLE';}
 }
-if($('#coachAnalyzeBtn'))$('#coachAnalyzeBtn').onclick=()=>runAiCoach(true);
+$('#coachAnalyzeBtn').onclick=()=>runAiCoach(true);
+function repReview(details=[]){
+ if(!details?.length)return '';
+ return '<details class="rep-review"><summary>Rep breakdown · '+details.length+' recorded</summary><div class="rep-table"><table><thead><tr><th>Rep</th><th>Range</th><th>Time*</th><th>Side</th><th>Cue</th></tr></thead><tbody>'+details.map(r=>'<tr><td>'+Number(r.index)+'</td><td>'+Number(r.min)+'°–'+Number(r.max)+'°</td><td>'+Number(r.seconds).toFixed(1)+' s</td><td>'+escape(r.side||'demo')+'</td><td>'+(r.cue?'Alignment cue':'Range only')+'</td></tr>').join('')+'</tbody></table></div><small>*Time includes time between repetitions. Not a clinical form score.</small></details>';
+}
 function synthetic(now){const t=session&&!paused?currentDuration()/1000:(now-simStart)/1000;const isArm=exercise==='bicep_curl'||exercise==='hammer_curl';const v=isArm?165-110*(.5-.5*Math.cos(Math.max(0,t-1)*Math.PI/2)):175-90*(.5-.5*Math.cos(Math.max(0,t-1)*Math.PI/2));const p=Array.from({length:33},()=>({x:.5,y:.4,visibility:0}));const bend=(175-v)/90;const hip={x:.52-bend*.13,y:.49+bend*.13,visibility:1};const shoulder={x:.52+bend*.01,y:.26+bend*.11,visibility:1};const knee={x:.51+bend*.15,y:.68,visibility:1};const ankle={x:.51,y:.87,visibility:1};p[11]=p[12]=shoulder;p[23]=p[24]=hip;p[25]=p[26]=knee;p[27]=p[28]=ankle;p[13]=p[14]={x:shoulder.x+.13,y:shoulder.y+.1,visibility:1};p[15]=p[16]={x:shoulder.x+.23,y:shoulder.y+.02,visibility:1};p[0]={x:shoulder.x,y:shoulder.y-.1,visibility:1};if(exercise==='pushup'){p[11]=p[12]={x:.62,y:.4+bend*.13,visibility:1};p[23]=p[24]={x:.4,y:.53+bend*.1,visibility:1};p[27]=p[28]={x:.18,y:.69,visibility:1};p[13]=p[14]={x:.69+bend*.05,y:.55,visibility:1};p[15]=p[16]={x:.63,y:.72,visibility:1};p[25]=p[26]={x:.29,y:.62,visibility:1};p[0]={x:.71,y:.34+bend*.15,visibility:1};}else if(isArm){p[11]=p[12]={x:.48,y:.28,visibility:1};p[23]=p[24]={x:.48,y:.52,visibility:1};p[25]=p[26]={x:.48,y:.70,visibility:1};p[27]=p[28]={x:.48,y:.88,visibility:1};p[0]={x:.48,y:.18,visibility:1};const elb={x:.49,y:.45,visibility:1};p[13]=p[14]=elb;const rad=v*Math.PI/180;p[15]=p[16]={x:elb.x+.16*Math.sin(Math.PI-rad),y:elb.y+.16*Math.cos(Math.PI-rad),visibility:1};}drawSkeleton(p);ctx.strokeStyle='#81946d';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p[0].x*canvas.width,p[0].y*canvas.height,canvas.height*.035,0,Math.PI*2);ctx.stroke();ctx.font='11px sans-serif';ctx.fillStyle='#a5b593';ctx.fillText('SYNTHETIC MOVEMENT · PRESENTATION MODE',22,canvas.height-58);return {angle:v,confidence:1,alignment:isArm?15:175};}
 function feedback(result,measurement,reason='',frameGap=0){
  $('#repCount').textContent=String(result.reps).padStart(2,'0');
@@ -395,24 +279,35 @@ function feedback(result,measurement,reason='',frameGap=0){
  if(!measurement)text=reason||'Body not clearly visible.';
  else if(frameGap>350)text='Camera analysis is too slow for reliable counting. Close heavy apps or try Chrome/Edge. Check the angle before continuing.';
  else if(result.phase==='Find start')text=`Waiting for start: ${Math.round(result.angle)}°. Extend to at least ${EXERCISES[exercise].up}° and hold briefly.`;
+ else if(exercise==='squat'&&Number.isFinite(measurement.difference)&&measurement.difference>25)text='Left and right knee angles differ. Check camera position and movement symmetry.';
  else if(exercise==='pushup'&&measurement.alignment!==null&&measurement.alignment<155)text='Torso alignment changed. Reset your plank position.';
  else if((exercise==='bicep_curl'||exercise==='hammer_curl')&&measurement.alignment!==null&&measurement.alignment>40)text='Keep your upper arm vertical. Avoid swinging your elbow forward.';
- else if(result.angle<EXERCISES[exercise].min)text='Deep bend detected. Use a comfortable, controlled range.';
+ else if(result.angle!==null&&result.angle<EXERCISES[exercise].min)text='Deep bend detected. Use a comfortable, controlled range.';
  else if(result.reps>=target)text='Target reached. Finish & save, or continue at your pace.';
- else text=result.phase==='Return up'?`Lowering detected. Return to at least ${EXERCISES[exercise].up}° to count.`:result.phase==='Ready'?`Ready. Bend to ${EXERCISES[exercise].down}° or below, then return.`:`Current angle ${Math.round(result.angle)}°. Thresholds: ${EXERCISES[exercise].down}° down / ${EXERCISES[exercise].up}° up.`;
+ else text=result.phase==='Return up'?`Flexion detected. Return to at least ${EXERCISES[exercise].up}° to count.`:result.phase==='Ready'?`Ready. Bend toward the ${EXERCISES[exercise].down}° counting threshold if comfortable, then return.`:`Current angle ${Math.round(result.angle)}°. Thresholds: ${EXERCISES[exercise].down}° down / ${EXERCISES[exercise].up}° up.`;
+ lastMeasuredFeedback=text;
  $('#feedbackText').textContent=text;
+ $('#sideValue').textContent=measurement?.side?measurement.side.toUpperCase():'—';
+ $('#balanceValue').textContent=Number.isFinite(measurement?.difference)?Math.round(measurement.difference)+'° difference':'Unavailable';
+ $('#coachStatusTitle').textContent=source==='simulation'?'Synthetic demonstration':'Measured feedback';
+ $('#coachMessageText').textContent=source==='simulation'?'Synthetic movement; no real form assessment.':text;
  $('#liveTip').textContent=text;
  // Offline, rate-limited actionable feedback; no LLM needed in the frame loop.
- if(session&&!paused&&source==='camera'&&measurement&&frameGap<=350){
+ if(session&&!paused&&source==='camera'){
   let voiceCue='';
-  if(exercise==='pushup'&&measurement.alignment!=null&&measurement.alignment<155)voiceCue='Keep your shoulders, hips and ankles aligned. Reset your plank.';
+  if(frameGap>350)voiceCue='Tracking is slow. Reposition or close heavy apps.';
+  else if(!measurement)voiceCue='Reposition so the tracked joints are visible.';
+  else if(exercise==='squat'&&Number.isFinite(measurement.difference)&&measurement.difference>25)voiceCue='Knee angles differ. Check your camera position and movement symmetry.';
+  else if(exercise==='pushup'&&measurement.alignment!=null&&measurement.alignment<155)voiceCue='Keep your shoulders, hips and ankles aligned. Reset your plank.';
   else if((exercise==='bicep_curl'||exercise==='hammer_curl')&&measurement.alignment!=null&&measurement.alignment>40)voiceCue='Keep your upper arm still. Avoid swinging your elbow.';
-  else if(result.angle<EXERCISES[exercise].min)voiceCue='Control your range. Do not force the bend.';
+  else if(result.angle!==null&&result.angle<EXERCISES[exercise].min)voiceCue='Control your range. Do not force the bend.';
   const ts=Date.now();
-  if(voiceCue&&voiceCue!==lastVoiceCue&&ts-lastVoiceCueAt>=7000){lastVoiceCue=voiceCue;lastVoiceCueAt=ts;speak(voiceCue,true);}
+  if(voiceCue&&ts-lastVoiceCueAt>=7000&&(voiceCue!==lastVoiceCue||ts-lastVoiceCueAt>=14000)){lastVoiceCue=voiceCue;lastVoiceCueAt=ts;speak(voiceCue,true);}
   else if(!voiceCue&&ts-lastVoiceCueAt>=3000){lastVoiceCue='';}
  }
  if(result.counted){
+  if(result.rep&&repDetails.length<100)repDetails.push(result.rep);
+  if(result.rep)$('#rangeValue').textContent=result.rep.min+'°–'+result.rep.max+'°';
   playSound(result.reps>=target?'complete':'rep');
   const repEl=$('#repCount');
   if(repEl){repEl.classList.remove('rep-pulse');void repEl.offsetWidth;repEl.classList.add('rep-pulse');}
@@ -426,32 +321,30 @@ function feedback(result,measurement,reason='',frameGap=0){
   // Observable landmark-derived cues, not unvalidated biomechanical scores.
   const cue=measurement?.alignment;
   let quality='Range only';
-  if(exercise==='pushup')quality=cue==null?'Alignment unavailable':cue<155?'Check plank':'Plank aligned';
-  else if(exercise==='bicep_curl'||exercise==='hammer_curl')quality=cue==null?'Elbow cue unavailable':cue>40?'Check elbow':'Elbow steady';
-  else quality='Depth threshold met';
-  if($('#formScoreValue'))$('#formScoreValue').textContent=quality;
-  speak(String(result.reps));
+  if(exercise==='pushup')quality=cue==null?'Alignment unavailable':cue<155?'Check plank':'Plank angle in range';
+  else if(exercise==='bicep_curl'||exercise==='hammer_curl')quality=cue==null?'Elbow cue unavailable':cue>40?'Check elbow':'Upper-arm angle in range';
+  else quality='Range threshold met';
+  if($('#formScoreValue'))$('#formScoreValue').textContent=source==='simulation'?'Demo only':result.rep?.cue?'Alignment cue seen':quality;
+  if(source==='camera')speak(String(result.reps));
   if(result.reps===target){
-   toast('Rep target reached. Outstanding form. Finish & save when you’re ready.');
-   runAiCoach(true);
-  }else if(result.reps>0&&result.reps%4===0){
-   runAiCoach(false);
+   toast('Rep target reached. Finish & save when you’re ready.');
+   if(source==='camera')speak('Rep target reached.',true);
   }
  }
 }
-function loop(now=performance.now()){if(!source)return;raf=requestAnimationFrame(loop);if(now-lastInference<75)return;const frameGap=now-lastInference;lastInference=now;try{if(source==='simulation'){canvas.width=900;canvas.height=640;ctx.clearRect(0,0,900,640);const m=synthetic(now);if(session&&!paused){measurements++;validSamples++;feedback(counter.update(m.angle,now),m);}return;}if(video.readyState<2||video.currentTime===lastVideo)return;lastVideo=video.currentTime;canvas.width=video.videoWidth;canvas.height=video.videoHeight;ctx.clearRect(0,0,canvas.width,canvas.height);const begin=performance.now(),r=model.detectForVideo(video,now);$('#fpsText').textContent=Math.round(performance.now()-begin)+' MS / INFERENCE';if(r.landmarks?.[0])drawSkeleton(r.landmarks[0]);const {measurement:m,reason}=poseDiagnostic(r.landmarks?.[0],r.worldLandmarks?.[0],exercise);if(session&&!paused){measurements++;if(m)validSamples++;feedback(counter.update(m?.angle??null,now),m,reason,frameGap);}else if(!session){$('#angleValue').innerHTML=m?`${Math.round(m.angle)}<em>°</em>`:'—<em>°</em>';$('#phaseValue').textContent=m?'Preview · not counting':'Reposition';$('#feedbackText').textContent=m?'Body detected. Press Start session to count repetitions.':reason;}}catch(e){if(session){elapsed=currentDuration();paused=true;$('#pauseBtn').textContent='Resume';}panelState('ANALYSIS ERROR');toast('Pose analysis failed. Finish your session, then reload and retry.');cancelAnimationFrame(raf);}}
+function loop(now=performance.now()){if(!source)return;raf=requestAnimationFrame(loop);if(now-lastInference<110)return;const frameGap=now-lastInference;lastInference=now;try{if(source==='simulation'){canvas.width=900;canvas.height=640;ctx.clearRect(0,0,900,640);const m=synthetic(now);if(session&&!paused){measurements++;validSamples++;feedback(counter.update(m.angle,now),m);}return;}if(video.readyState<2||video.currentTime===lastVideo)return;lastVideo=video.currentTime;if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){canvas.width=video.videoWidth;canvas.height=video.videoHeight;}ctx.clearRect(0,0,canvas.width,canvas.height);const begin=performance.now(),r=model.detectForVideo(video,now);$('#fpsText').textContent=Math.round(performance.now()-begin)+' MS / INFERENCE';if(r.landmarks?.[0])drawSkeleton(r.landmarks[0]);const {measurement:m,reason}=poseDiagnostic(r.landmarks?.[0],r.worldLandmarks?.[0],exercise,session&&!paused?counter.side:null);if(session&&!paused){measurements++;if(m)validSamples++;feedback(counter.update(frameGap>350?null:m?.angle??null,now,m),frameGap>350?null:m,frameGap>350?'Camera analysis is too slow. Close heavy apps or reposition.':reason,frameGap);}else if(!session){$('#angleValue').innerHTML=m?`${Math.round(m.angle)}<em>°</em>`:'—<em>°</em>';$('#phaseValue').textContent=m?'Preview · not counting':'Reposition';$('#feedbackText').textContent=m?'Body detected. Press Start session to count repetitions.':reason;}}catch(e){if(session){elapsed=currentDuration();paused=true;$('#pauseBtn').textContent='Resume';}panelState('ANALYSIS ERROR');toast('Pose analysis failed. Finish your session, then reload and retry.');cancelAnimationFrame(raf);}}
 function stats(){const real=history.filter(x=>x.source==='camera');$('#totalSessions').innerHTML=`${real.length} <em>sessions</em>`;$('#totalReps').innerHTML=`${real.reduce((s,x)=>s+x.reps,0)} <em>reps</em>`;$('#totalMinutes').innerHTML=`${Math.floor(real.reduce((s,x)=>s+x.duration,0)/60)} <em>minutes</em>`;}
 function escape(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function renderHistory(){const q=$('#historySearch').value.toLowerCase(),filter=$('#historyFilter').value;const rows=history.filter(x=>(EXERCISES[x.exercise]?.name??'').toLowerCase().includes(q)&&(filter==='all'||filter===x.source));$('#historyList').innerHTML=rows.length?rows.map(x=>`<article class="history-entry"><div><h3>${escape(EXERCISES[x.exercise]?.name??x.exercise)} <span class="source-tag">${x.source==='simulation'?'SIMULATION':'CAMERA'}</span> <span class="source-tag score-tag">${x.formScore===undefined||x.formScore===null?'TRACKING ONLY':`${x.formScore}% EST.`}</span></h3><small>${escape(new Date(x.created_at).toLocaleString())}</small></div><div class="hist-stat">${x.reps}<small>REPS / ${x.target}</small></div><div class="hist-stat">${formatTime(x.duration*1000)}<small>ACTIVE TIME</small></div><div class="hist-stat">${x.cadence||'Optimal'}<small>TEMPO</small></div><button class="icon-btn delete-session" data-id="${escape(x.id)}" title="Delete session">×</button></article>`).join(''):`<div class="empty-state"><div class="eyebrow">A FRESH START</div><h3>${history.length?'No sessions match your filter.':'Your story starts with one session.'}</h3><p>${history.length?'Try a different movement or session source.':'Complete a camera workout or try a labelled simulation to see your history here.'}</p><button class="primary" id="emptyStart">Open workout studio →</button></div>`;$('#emptyStart')?.addEventListener('click',()=>navigate('studio'));$$('.delete-session').forEach(b=>b.onclick=()=>{modal('<h2>Delete this session?</h2><p>This removes the saved summary permanently.</p><div class="confirm-row"><button class="danger" id="confirmDelete">Delete session</button><button class="outline" id="cancelDelete">Keep it</button></div>');$('#cancelDelete').onclick=()=>$('#modal').close();$('#confirmDelete').onclick=async()=>{try{if(user){const r=await fetch('/api/sessions/'+encodeURIComponent(b.dataset.id),{method:'DELETE'});if(!r.ok)throw Error('Delete failed');}history=history.filter(x=>x.id!==b.dataset.id);if(!user)localStorage.setItem('fv-history',JSON.stringify(history));$('#modal').close();stats();renderHistory();toast('Session deleted.')}catch{toast('Could not delete this session. Try again.')}}});}
+function renderHistory(){const q=$('#historySearch').value.toLowerCase(),filter=$('#historyFilter').value;const rows=history.filter(x=>(EXERCISES[x.exercise]?.name??'').toLowerCase().includes(q)&&(filter==='all'||filter===x.source));$('#historyList').innerHTML=rows.length?rows.map(x=>`<article class="history-entry"><div><h3>${escape(EXERCISES[x.exercise]?.name??x.exercise)} <span class="source-tag">${x.source==='simulation'?'SIMULATION':'CAMERA'}</span> <span class="source-tag score-tag">${Number(x.tracking)}% TRACKING</span></h3><small>${escape(new Date(x.created_at).toLocaleString())}</small></div><div class="hist-stat">${x.reps}<small>REPS / ${x.target}</small></div><div class="hist-stat">${formatTime(x.duration*1000)}<small>ACTIVE TIME</small></div><div class="hist-stat">${x.rep_details?.length?((x.rep_details.reduce((a,r)=>a+Number(r.seconds),0)/x.rep_details.length).toFixed(1)+' s/rep'):'—'}<small>REP TIME</small></div>${x.rep_details?.length?'<button class="outline view-reps" data-id="'+escape(x.id)+'">Reps</button>':''}<button class="icon-btn delete-session" data-id="${escape(x.id)}" title="Delete session">×</button></article>`).join(''):`<div class="empty-state"><div class="eyebrow">A FRESH START</div><h3>${history.length?'No sessions match your filter.':'Your story starts with one session.'}</h3><p>${history.length?'Try a different movement or session source.':'Complete a camera workout or try a labelled simulation to see your history here.'}</p><button class="primary" id="emptyStart">Open workout studio →</button></div>`;$('#emptyStart')?.addEventListener('click',()=>navigate('studio'));$$('.view-reps').forEach(b=>b.onclick=()=>{const row=history.find(x=>x.id===b.dataset.id);modal('<h2>Rep breakdown</h2>'+repReview(row?.rep_details));$('#modalContent details')?.setAttribute('open','');});$$('.delete-session').forEach(b=>b.onclick=()=>{modal('<h2>Delete this session?</h2><p>This removes the saved summary permanently.</p><div class="confirm-row"><button class="danger" id="confirmDelete">Delete session</button><button class="outline" id="cancelDelete">Keep it</button></div>');$('#cancelDelete').onclick=()=>$('#modal').close();$('#confirmDelete').onclick=async()=>{try{if(user){const r=await fetch('/api/sessions/'+encodeURIComponent(b.dataset.id),{method:'DELETE'});if(!r.ok)throw Error('Delete failed');}history=history.filter(x=>x.id!==b.dataset.id);if(!user)localStorage.setItem('fv-history',JSON.stringify(history));$('#modal').close();stats();renderHistory();toast('Session deleted.')}catch{toast('Could not delete this session. Try again.')}}});}
 $('#historySearch').oninput=renderHistory;$('#historyFilter').onchange=renderHistory;
 function download(content,name,type){const a=document.createElement('a');const url=URL.createObjectURL(new Blob([content],{type}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 $('#exportBtn').onclick=()=>{if(!history.length){toast('Complete a session first.');return}download('Date,Movement,Source,Reps,Target,Duration seconds,Tracking availability percent\n'+history.map(x=>[x.created_at,EXERCISES[x.exercise].name,x.source,x.reps,x.target,x.duration,x.tracking].join(',')).join('\n'),'fitvision-sessions.csv','text/csv')};
 const art=`<svg viewBox="0 0 240 170" fill="none" aria-hidden="true"><path d="M22 145h196" stroke="#c1ccaf"/><circle cx="116" cy="35" r="13" stroke="#6c8057" stroke-width="2"/><path d="M114 50l-16 43 37 23-19 29M98 93l-29 24 22 28M108 64l32 15 29-5" stroke="#6c8057" stroke-width="3" stroke-linecap="round"/><g fill="#9bb976"><circle cx="108" cy="64" r="4"/><circle cx="98" cy="93" r="4"/><circle cx="135" cy="116" r="4"/><circle cx="69" cy="117" r="4"/></g><path d="M161 112a35 35 0 0 0-32-32" stroke="#b0bf98" stroke-dasharray="3 4"/></svg>`;
 function movementArt(key){if(key==='squat')return art;let paths;if(key==='pushup'){paths='<circle cx="187" cy="52" r="12"/><path d="M174 59L115 85 49 113 31 138M174 59l20 37-19 42M115 85l-32 25-34 3"/>';}else if(key==='deadlift'){paths='<circle cx="154" cy="36" r="12"/><path d="M144 47l-51 39 20 24-13 34M93 86l-20 26 7 32M132 58l8 44-3 29M126 63l-5 40 6 28"/>';}else if(key==='bicep_curl'){paths='<circle cx="116" cy="35" r="12"/><path d="M116 47v45l-1 50m0-50l-12 50M116 62l22 20-18-28M120 54l6-6 12 12-6 6z"/>';}else{paths='<circle cx="116" cy="35" r="12"/><path d="M116 47v45l-1 50m0-50l-12 50M116 62l20 22-14-25M122 59h10v-8h-10z"/>';}return '<svg viewBox="0 0 240 170" fill="none" aria-hidden="true"><path d="M22 145h196" stroke="#c1ccaf"/><g stroke="#6c8057" stroke-width="3" stroke-linecap="round">'+paths+'</g></svg>';}
 $('#library').innerHTML=Object.entries(EXERCISES).map(([key,x],i)=>`<article class="library-card"><div class="movement-art">${movementArt(key)}</div><div class="content"><div class="eyebrow">MOVEMENT 0${i+1}</div><h3>${x.name}</h3><p>${x.tip}</p><ul>${x.cues.map(c=>'<li>'+c+'</li>').join('')}</ul><p><b>Tracking:</b> ${x.joint.toLowerCase()} flexion below ${x.down}°, then extension above ${x.up}°. Starting extension is required.</p><button class="outline practice" data-key="${key}">Practice this movement ↗</button></div></article>`).join('');$$('.practice').forEach(b=>b.onclick=()=>{chooseExercise(b.dataset.key);navigate('studio')});
-function applyPrefs(){$('#adminNav').hidden=user?.role!=='admin';if(currentPage==='admin'&&user?.role!=='admin')navigate('studio');$('#displayName').value=prefs.name||'';if($('#apiKey'))$('#apiKey').value=prefs.apiKey||'';$('#mirrorToggle').checked=prefs.mirror;$('#skeletonToggle').checked=prefs.skeleton;$('.camera-panel').classList.toggle('mirrored',prefs.mirror&&source!=='simulation');$('#profileName').textContent=user?.name||prefs.name||'Guest workspace';$('#avatar').textContent=(user?.name||prefs.name||'G').slice(0,1).toUpperCase();$('#profileMode').textContent=user?'Account storage':'Saved on this browser';$('#storageInfo').textContent=user?`Signed in as ${user.email}. Session summaries are saved in the Python backend database. Raw camera frames are not uploaded.`:'You’re in guest mode. Summaries are saved in this browser only. Clearing browser data removes them. The local Python edition supports account login and database storage.';}
-$('#saveSettings').onclick=()=>{prefs={name:$('#displayName').value.trim(),mirror:$('#mirrorToggle').checked,skeleton:$('#skeletonToggle').checked,apiKey:$('#apiKey')?$('#apiKey').value.trim():''};try{localStorage.setItem('fv-prefs',JSON.stringify(prefs));applyPrefs();toast('Preferences saved.')}catch{toast('Browser storage is unavailable.')}};
-if($('#toggleApiKey'))$('#toggleApiKey').onclick=()=>{const f=$('#apiKey');const isPass=f.type==='password';f.type=isPass?'text':'password';$('#toggleApiKey').textContent=isPass?'Hide':'Show';};
+function applyPrefs(){$('#adminNav').hidden=user?.role!=='admin';if(currentPage==='admin'&&user?.role!=='admin')navigate('studio');$('#displayName').value=prefs.name||'';$('#mirrorToggle').checked=prefs.mirror;$('#skeletonToggle').checked=prefs.skeleton;$('.camera-panel').classList.toggle('mirrored',prefs.mirror&&source!=='simulation');$('#profileName').textContent=user?.name||prefs.name||'Guest workspace';$('#avatar').textContent=(user?.name||prefs.name||'G').slice(0,1).toUpperCase();$('#profileMode').textContent=user?'Account storage':'Saved on this browser';$('#storageInfo').textContent=user?`Signed in as ${user.email}. Session summaries are saved in the Python backend database. Raw camera frames are not uploaded.`:'You’re in guest mode. Summaries are saved in this browser only. Clearing browser data removes them. The local Python edition supports account login and database storage.';}
+$('#saveSettings').onclick=()=>{prefs={name:$('#displayName').value.trim(),mirror:$('#mirrorToggle').checked,skeleton:$('#skeletonToggle').checked,coachMode,voice:$('#voiceCoachToggle').checked};try{localStorage.setItem('fv-prefs',JSON.stringify(prefs));applyPrefs();toast('Preferences saved.')}catch{toast('Browser storage is unavailable.')}};
+
 $('#clearHistory').onclick=()=>{modal('<h2>Clear guest history?</h2><p>All guest summaries in this browser will be deleted. Account sessions are unaffected.</p><div class="confirm-row"><button class="danger" id="clearConfirm">Delete guest history</button><button class="outline" id="clearCancel">Keep it</button></div>');$('#clearCancel').onclick=()=>$('#modal').close();$('#clearConfirm').onclick=()=>{try{localStorage.removeItem('fv-history');if(!user)history=[];stats();renderHistory();$('#modal').close();toast('Guest history deleted.')}catch{toast('Could not access browser storage.')}}};
 async function fetchHistory(){const r=await fetch('/api/sessions');if(!r.ok)throw Error('History unavailable');history=await r.json();stats();if(currentPage==='history')renderHistory();}
 function accountDialog(mode='login'){if(user){modal(`<div class="eyebrow">YOUR ACCOUNT</div><h2>${escape(user.name)}</h2><p>${escape(user.email)}</p><p>Your summaries are saved in the local Python database.</p><button class="outline" id="logout">Sign out</button>`);$('#logout').onclick=async()=>{try{const r=await fetch('/api/auth/logout',{method:'POST'});if(!r.ok)throw Error();user=null;history=read('fv-history',[]);applyPrefs();stats();renderHistory();$('#modal').close();toast('Signed out. Guest workspace restored.')}catch{toast('Sign out failed. Try again.')}};return;}if(!api){modal('<div class="eyebrow">BROWSER EDITION</div><h2>Your guest workspace is ready.</h2><p>This hosted edition stores session summaries in this browser. Accounts and private database storage are available when you run the included Python server locally.</p><p>Guest mode lets you use camera analysis, simulated sessions, history, and CSV export. It does not pretend to provide a secure login.</p><button class="primary" id="guestContinue">Continue as guest →</button>');$('#guestContinue').onclick=()=>$('#modal').close();return;}
@@ -559,11 +452,11 @@ function drawGuideStickman(time){
 }
 function runGuideLoop(time=performance.now()){
  requestAnimationFrame(runGuideLoop);
- drawGuideStickman(time);
+ if(!document.hidden&&currentPage==='studio')drawGuideStickman(time);
 }
 
-async function boot(){applyPrefs();stats();setCoachMode(coachMode);updateAlignmentBar();navigate(['studio','history','guide','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'studio');updateGuide();runGuideLoop();try{const r=await fetch('/api/health');if(r.ok&&(await r.json()).service==='fitvision'){api=true;const u=await fetch('/api/auth/me');if(u.ok){user=await u.json();await fetchHistory();applyPrefs();}}}catch{/* Static hosting intentionally uses explicit guest mode. */}}
-window.addEventListener('pagehide',()=>{stream?.getTracks().forEach(t=>t.stop());cancelAnimationFrame(raf)});document.addEventListener('visibilitychange',()=>{if(document.hidden&&session&&!paused)$('#pauseBtn').click()});boot();
+async function boot(){voiceStatus();applyPrefs();stats();setCoachMode(coachMode);updateAlignmentBar();navigate(['studio','history','guide','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'studio');updateGuide();runGuideLoop();try{const r=await fetch('/api/health');if(r.ok&&(await r.json()).service==='fitvision'){api=true;const u=await fetch('/api/auth/me');if(u.ok){user=await u.json();await fetchHistory();applyPrefs();}}}catch{/* Static hosting intentionally uses explicit guest mode. */}}
+window.addEventListener('pagehide',()=>{stopSpeech();stream?.getTracks().forEach(t=>t.stop());cancelAnimationFrame(raf)});document.addEventListener('visibilitychange',()=>{if(document.hidden&&session&&!paused)$('#pauseBtn').click()});boot();
 
 async function renderAdmin(){if(user?.role!=='admin'){$('#adminContent').innerHTML='<div class="info-card"><h3>Administrator access required</h3><p>Sign in to an administrator account in the local Python edition.</p></div>';return}try{const r=await fetch('/api/admin/overview');if(!r.ok)throw Error();const d=await r.json();$('#adminContent').innerHTML=`<div class="info-card"><div class="eyebrow">REGISTERED ACCOUNTS</div><h1>${d.users}</h1><p>Aggregate session totals are shown below. Simulation is counted separately.</p></div>`+d.groups.map(g=>`<article class="history-entry"><div><h3>${escape(EXERCISES[g.exercise].name)}</h3><span class="source-tag">${g.source.toUpperCase()}</span></div><div class="hist-stat">${g.sessions}<small>SESSIONS</small></div><div class="hist-stat">${g.reps}<small>REPS</small></div><div class="hist-stat">${Math.round(g.duration/60)}<small>MINUTES</small></div></article>`).join('');if(!d.groups.length)$('#adminContent').innerHTML+='<div class="empty-state"><h3>No sessions yet.</h3><p>Usage totals appear after registered users complete sessions.</p></div>';}catch{$('#adminContent').innerHTML='<div class="info-card"><h3>Could not load analytics.</h3><p>Check your connection and try Refresh.</p></div>';}}
 $('#refreshAdmin').onclick=renderAdmin;

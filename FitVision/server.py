@@ -4,7 +4,8 @@ Original application code. See README for setup and deployment constraints.
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-import hashlib, hmac, json, os, secrets, sqlite3, time, re, shutil, subprocess, urllib.request
+import hashlib, hmac, json, os, secrets, sqlite3, time, re, urllib.request, threading
+from local_voice import voice, voice_backend
 from typing import Literal, Optional
 from urllib.parse import urlparse
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -17,7 +18,8 @@ DB = Path(os.environ.get('FITVISION_DB', str(ROOT / 'data' / 'fitvision.db')))
 DB.parent.mkdir(parents=True, exist_ok=True)
 SECURE = os.environ.get('FITVISION_SECURE_COOKIE', '0') == '1'
 ALLOWED = {s.strip() for s in os.environ.get('FITVISION_ORIGINS', 'http://127.0.0.1:8000,http://localhost:8000').split(',')}
-app = FastAPI(title='FitVision API', version='1.0.0')
+VERSION='1.1.0'
+app = FastAPI(title='FitVision API', version=VERSION)
 
 @contextmanager
 def db():
@@ -42,6 +44,8 @@ CREATE TABLE IF NOT EXISTS workouts(id TEXT PRIMARY KEY,user_id TEXT NOT NULL RE
 CREATE INDEX IF NOT EXISTS idx_workouts_user_date ON workouts(user_id,created_at DESC);
 CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);
 ''')
+    if 'rep_details' not in {r['name'] for r in c.execute('PRAGMA table_info(workouts)')}:
+        c.execute("ALTER TABLE workouts ADD COLUMN rep_details TEXT NOT NULL DEFAULT '[]'")
 
 def password_hash(password):
     salt = secrets.token_bytes(16)
@@ -104,6 +108,9 @@ async def protections(request: Request, call_next):
         if request.url.path != '/api/auth/logout' and request.method != 'DELETE' and 'application/json' not in request.headers.get('content-type',''):
             return Response('JSON required',status_code=415)
         # Count actual streamed bytes as Content-Length is untrusted.
+        size = request.headers.get('content-length')
+        if size and (not size.isdigit() or int(size)>32768):
+            return Response('Request too large',status_code=413)
         payload = await request.body()
         if len(payload) > 32768:
             return Response('Request too large',status_code=413)
@@ -112,6 +119,7 @@ async def protections(request: Request, call_next):
     response.headers['Referrer-Policy']='same-origin'
     response.headers['Permissions-Policy']='camera=(self), microphone=()'
     response.headers['X-Frame-Options']='SAMEORIGIN'
+    response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'" 
     if request.url.path.startswith('/api/'):
         response.headers['Cache-Control']='no-store'
     return response
@@ -133,7 +141,7 @@ def email_normalized(value):
 def health():
     with db() as c:
         c.execute('SELECT 1')
-    return {'service':'fitvision','status':'ok','version':'1.0.0'}
+    return {'service':'fitvision','status':'ok','version':VERSION}
 
 @app.post('/api/auth/register',status_code=201)
 def register(data: Registration, request: Request, response: Response):
@@ -178,6 +186,14 @@ def logout(request: Request, response: Response):
     response.delete_cookie('fv_session',path='/')
     return {'ok':True}
 
+class RepDetail(BaseModel):
+    index: int = Field(ge=1,le=10000)
+    min: int = Field(ge=0,le=180)
+    max: int = Field(ge=0,le=180)
+    seconds: float = Field(ge=0,le=86400,allow_inf_nan=False)
+    side: Optional[Literal['left','right']] = None
+    cue: bool = False
+
 class Workout(BaseModel):
     id: str = Field(min_length=1,max_length=80)
     exercise: Literal['squat','pushup','deadlift','bicep_curl','hammer_curl']
@@ -187,20 +203,28 @@ class Workout(BaseModel):
     source: Literal['camera','simulation']
     tracking: int = Field(ge=0,le=100)
     created_at: datetime
+    rep_details: list[RepDetail] = Field(default_factory=list,max_length=100)
 
 @app.get('/api/sessions')
 def sessions(request: Request):
     user=current_user(request)
     with db() as c:
-        return [dict(x) for x in c.execute('SELECT id,exercise,reps,target,duration,source,tracking,created_at FROM workouts WHERE user_id=? ORDER BY created_at DESC LIMIT 5000',(user['id'],)).fetchall()]
+        rows = [dict(x) for x in c.execute('SELECT id,exercise,reps,target,duration,source,tracking,created_at,rep_details FROM workouts WHERE user_id=? ORDER BY created_at DESC LIMIT 5000',(user['id'],)).fetchall()]
+        for row in rows:
+            row['rep_details'] = json.loads(row['rep_details'])
+        return rows
 
 @app.post('/api/sessions',status_code=201)
 def save_workout(data: Workout,request: Request):
     user=current_user(request)
-    values=(data.id,user['id'],data.exercise,data.reps,data.target,data.duration,data.source,data.tracking,data.created_at.isoformat())
+    if any(r.index>data.reps or r.min>r.max for r in data.rep_details):
+        raise HTTPException(422,'Invalid rep details.')
+    if len({r.index for r in data.rep_details}) != len(data.rep_details):
+        raise HTTPException(422,'Duplicate rep details.')
+    values=(data.id,user['id'],data.exercise,data.reps,data.target,data.duration,data.source,data.tracking,data.created_at.isoformat(),json.dumps([r.model_dump() for r in data.rep_details]))
     try:
         with db() as c:
-            c.execute('INSERT INTO workouts VALUES(?,?,?,?,?,?,?,?,?)',values)
+            c.execute('INSERT INTO workouts(id,user_id,exercise,reps,target,duration,source,tracking,created_at,rep_details) VALUES(?,?,?,?,?,?,?,?,?,?)',values)
     except sqlite3.IntegrityError:
         raise HTTPException(409,'Session already saved.')
     return {'id':data.id,'saved':True}
@@ -224,84 +248,94 @@ def admin_overview(request: Request):
         rows=c.execute('SELECT exercise,source,count(*) sessions,sum(reps) reps,sum(duration) duration FROM workouts GROUP BY exercise,source').fetchall()
     return {'users':count,'groups':[dict(x) for x in rows]}
 
-OLLAMA_URL = os.environ.get('FITVISION_OLLAMA_URL', 'http://127.0.0.1:11434')
+# Local OS/LLM services are disabled unless explicitly enabled on a loopback launch.
+# Public deployment must leave this off; no HTTP endpoint starts system processes.
+OLLAMA_URL = 'http://127.0.0.1:11434'
+LOCAL_COACH = os.environ.get('FITVISION_LOCAL_COACH','1' if __name__=='__main__' else '0') == '1' and not SECURE
+LOOPBACK = {'127.0.0.1','::1','localhost'}
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
+
+local_http = urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+generation_lock = threading.Lock()
+
+def local_only(request: Request, writing=False):
+    if (not LOCAL_COACH or not request.client or request.client.host not in LOOPBACK
+            or request.url.hostname not in LOOPBACK):
+        raise HTTPException(404,'Local coach is disabled on this server.')
+    if writing and request.headers.get('origin') not in {'http://127.0.0.1:8000','http://localhost:8000'}:
+        raise HTTPException(403,'Local browser origin required.')
 
 def get_ollama_status():
     try:
-        req = urllib.request.Request(f'{OLLAMA_URL}/api/tags', headers={'User-Agent': 'FitVision'})
-        with urllib.request.urlopen(req, timeout=1.5) as r:
-            if r.status == 200:
-                data = json.loads(r.read().decode())
-                models = [m['name'] for m in data.get('models', [])]
-                return {'running': True, 'models': models}
-    except Exception:
-        pass
-    return {'running': False, 'models': []}
+        with local_http.open(f'{OLLAMA_URL}/api/tags', timeout=1.5) as r:
+            data = json.loads(r.read(1024*1024))
+            models = [m['name'] for m in data.get('models', []) if isinstance(m.get('name'),str) and 'cloud' not in m['name'].lower()]
+            return {'running': True, 'models': models}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {'running': False, 'models': []}
 
 @app.get('/api/ollama/status')
-def ollama_status():
+def ollama_status(request: Request):
+    local_only(request)
     return get_ollama_status()
 
-@app.post('/api/ollama/start')
-def ollama_start():
-    status = get_ollama_status()
-    if status['running']:
-        return {'status': 'running', 'already_running': True, 'models': status['models']}
-    ollama_bin = shutil.which('ollama')
-    if not ollama_bin:
-        winget_path = Path(os.environ.get('LOCALAPPDATA', '')) / 'Microsoft' / 'WinGet' / 'Links' / 'ollama.exe'
-        if winget_path.exists():
-            ollama_bin = str(winget_path)
-        else:
-            pkg_path = Path(os.environ.get('LOCALAPPDATA', '')) / 'Microsoft' / 'WinGet' / 'Packages'
-            for p in pkg_path.glob('*Ollama*/**/ollama.exe'):
-                ollama_bin = str(p)
-                break
-    if not ollama_bin:
-        raise HTTPException(500, 'Ollama executable not found on system.')
-    try:
-        subprocess.Popen([ollama_bin, 'serve'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(6):
-            time.sleep(0.5)
-            st = get_ollama_status()
-            if st['running']:
-                return {'status': 'started', 'models': st['models']}
-        return {'status': 'starting', 'models': []}
-    except Exception as e:
-        raise HTTPException(500, f'Could not start Ollama: {str(e)}')
+@app.get('/api/voice/status')
+def voice_status(request: Request):
+    local_only(request)
+    return {'available':bool(voice_backend())}
+
+class VoiceRequest(BaseModel):
+    text: str = Field(min_length=1,max_length=240)
+
+@app.post('/api/voice/speak',status_code=202)
+def voice_speak(data: VoiceRequest, request: Request):
+    local_only(request,True)
+    if not voice.enqueue(data.text):
+        raise HTTPException(503,'No local OS voice available.')
+    return {'queued':True}
+
+@app.post('/api/voice/clear')
+def voice_clear(request: Request):
+    local_only(request,True)
+    voice.clear()
+    return {'ok':True}
 
 class OllamaCoachRequest(BaseModel):
-    exercise: str
-    reps: int = 0
-    target: int = 10
-    angle: Optional[float] = None
-    model: Optional[str] = None
+    exercise: Literal['squat','pushup','deadlift','bicep_curl','hammer_curl']
+    reps: int = Field(default=0,ge=0,le=10000)
+    target: int = Field(default=10,ge=1,le=100)
+    angle: Optional[float] = Field(default=None,ge=0,le=180,allow_inf_nan=False)
+    cue: Literal['none','range','alignment','depth','tracking'] = 'none'
+    model: Optional[str] = Field(default=None,max_length=100)
 
 @app.post('/api/ollama/coach')
-def ollama_coach(data: OllamaCoachRequest):
+def ollama_coach(data: OllamaCoachRequest,request: Request):
+    local_only(request,True)
     st = get_ollama_status()
-    if not st['running']:
-        raise HTTPException(503, 'Ollama server is not running. Click "Start Ollama" first.')
+    if not st['running'] or not st['models']:
+        raise HTTPException(503,'No local Ollama model available. Use the built-in coach.')
     models = st['models']
-    if not models:
-        raise HTTPException(503, 'No models found in Ollama.')
-    target_model = data.model if data.model and data.model in models else ('llama3.2:3b' if 'llama3.2:3b' in models else ('qwen2.5:0.5b' if 'qwen2.5:0.5b' in models else models[0]))
-    prompt = (
-        f"You are FitVision AI Coach, a supportive elite biomechanist. "
-        f"In 1 or 2 punchy, motivational spoken sentences (maximum 22 words), evaluate the lifter doing {data.exercise}. "
-        f"Reps completed: {data.reps}/{data.target}. "
-        f"{f'Current angle: {round(data.angle)} degrees. ' if data.angle is not None else ''}"
-        f"Provide direct spoken coaching advice."
-    )
+    target_model = data.model if data.model in models else next((m for m in ('qwen2.5:0.5b','llama3.2:1b','llama3.2:3b') if m in models),models[0])
+    # The measured rule is the authority. LLM is only optional encouragement.
+    prompt = (f"Write one short encouraging sentence (12 words maximum) for a workout. "
+              f"Exercise: {data.exercise}. Counted repetitions: {data.reps}/{data.target}. "
+              "Do not assess form, give exercise instructions, or make medical claims.")
+    if not generation_lock.acquire(blocking=False):
+        raise HTTPException(429,'Local coach is busy.')
     try:
-        payload = json.dumps({'model': target_model, 'prompt': prompt, 'stream': False}).encode('utf-8')
-        req = urllib.request.Request(f'{OLLAMA_URL}/api/generate', data=payload, headers={'Content-Type': 'application/json'})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            res = json.loads(r.read().decode())
-            text = res.get('response', '').strip()
-            return {'response': text, 'model': target_model}
-    except Exception as e:
-        raise HTTPException(500, f'Ollama generation failed: {str(e)}')
+        payload = json.dumps({'model':target_model,'prompt':prompt,'stream':False,
+                              'options':{'num_predict':24,'num_ctx':512,'temperature':0.3},
+                              'keep_alive':'1m'}).encode()
+        req = urllib.request.Request(f'{OLLAMA_URL}/api/generate',data=payload,headers={'Content-Type':'application/json'})
+        with local_http.open(req,timeout=12) as r:
+            text = str(json.loads(r.read(65536)).get('response','')).strip()[:160]
+        return {'response':text,'model':target_model}
+    except (OSError,ValueError,TypeError):
+        raise HTTPException(503,'Local model unavailable. Use the built-in coach.')
+    finally:
+        generation_lock.release()
 
 app.mount('/',StaticFiles(directory=ROOT/'dist',html=True),name='frontend')
 if __name__=='__main__':

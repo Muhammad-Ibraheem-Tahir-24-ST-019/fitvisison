@@ -67,3 +67,39 @@ test('diagnostics distinguish no person, confidence and crop failures',()=>{
  lm.forEach(p=>p.visibility=.9);lm[23].x=-1;lm[24].x=-1;
  assert.match(poseDiagnostic(lm,world,'squat').reason,/cropped/);
 });
+
+test('locked side prevents combining landmarks across limbs',()=>{
+ const {lm,world}=validPose();
+ const left=poseMeasurement(lm,world,'squat','left');
+ assert.equal(left.side,'left'); assert.equal(left.difference,0);
+ lm[23].visibility=.1;
+ assert.equal(poseMeasurement(lm,world,'squat','left'),null);
+ assert.equal(poseMeasurement(lm,world,'squat','right').difference,null);
+});
+test('switching tracked side invalidates an unfinished repetition',()=>{
+ const c=new RepCounter('squat');let t=0;
+ for(const [angle,duration,side] of [[175,700,'left'],[85,1400,'left'],[175,1000,'right']]){
+  for(let i=0;i<duration;i+=50)c.update(angle,t+=50,{side});
+ }
+ assert.equal(c.reps,0);
+});
+test('per-rep evidence records a full range and time',()=>{
+ const c=new RepCounter('squat');let t=0,rep;
+ for(const [a,d] of [[175,700],[85,1400],[175,1000]])for(let i=0;i<d;i+=50){
+  const r=c.update(a,t+=50,{side:'left'});if(r.rep)rep=r.rep;
+ }
+ assert.equal(c.reps,1);assert.equal(rep.side,'left');assert.ok(rep.min<=105&&rep.max>=160);assert.ok(rep.seconds>0);
+});
+test('form cue observed during rep survives return to start',()=>{
+ const c=new RepCounter('pushup');let t=0,rep;
+ for(const [a,d,alignment] of [[175,700,175],[85,1400,130],[175,1000,175]])for(let i=0;i<d;i+=50){
+  const r=c.update(a,t+=50,{side:'left',alignment});if(r.rep)rep=r.rep;
+ }
+ assert.equal(rep.cue,true);
+});
+test('cropped or occluded alignment joints do not produce an alignment claim',()=>{
+ const {lm,world}=validPose();
+ for(const [a,b,c] of [[11,13,15],[12,14,16]]){world[a]={x:0,y:0};world[b]={x:1,y:0};world[c]={x:1,y:1};}
+ lm[27].x=-1;lm[28].x=2;
+ assert.equal(poseMeasurement(lm,world,'pushup').alignment,null);
+});
